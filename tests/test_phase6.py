@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import plistlib
 import platform
+import os
 from pathlib import Path
 from uuid import uuid4
 
@@ -51,6 +52,8 @@ def test_mac_installer_and_paths():
     assert plist["Label"] == "edu.rit.labmonitor.agent"
     assert plist["RunAtLoad"] and plist["KeepAlive"]
     assert plist["UserName"] == "_labmonitor"
+    assert os.access(ROOT / "installers/macos/install.sh", os.X_OK)
+    assert os.access(ROOT / "installers/macos/uninstall.sh", os.X_OK)
 
 
 def test_native_build_is_gated_on_intel_macos(tmp_path: Path):
