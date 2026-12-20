@@ -1,10 +1,10 @@
 # Lab Monitor agent guide
 
-Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before implementing a phase. Phase 5 portable implementation is complete; do not implement Phase 6 without explicit user approval. Native Windows build and power-event validation remain outstanding.
+Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before implementing a phase. Phase 5B installer/distribution work is approved; do not implement Phase 6 without explicit user approval. Native Windows build and power-event validation remain outstanding.
 
 ## Invariants
 
-- Never initialize Git, create commits or remotes, or push.
+- Git is now authorized. Keep secrets, tokens, local config, JSONL histories, and development data out of commits. Do not force-push or merge without approval.
 - Persist history in append-only JSONL and mutable state in JSON. No database, queue, or Git log transport.
 - The computer agent must work offline. Keep original events on the originating computer indefinitely unless an administrator explicitly removes them.
 - A missing heartbeat is not proof of shutdown. A service stop is not proof of machine shutdown.

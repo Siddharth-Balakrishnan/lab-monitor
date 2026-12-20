@@ -1,12 +1,13 @@
 [project]
 name = "lab-monitor"
-version = "0.5.0"
+version = "0.5.1"
 description = "File-based laboratory computer monitoring system (Phase 0 foundation)"
 requires-python = ">=3.12"
 dependencies = ["psutil", "httpx>=0.27,<1"]
 
 [project.optional-dependencies]
 linux = ["dbus-next>=0.2.3,<1"]
+installer = ["rich>=13,<15", "questionary>=2,<3"]
 windows = ["pywin32>=306; sys_platform == 'win32'"]
 test = ["pytest>=8,<10"]
 node = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
@@ -23,7 +24,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["agent", "shared", "heartbeat_node", "central_server"]
+packages = ["agent", "shared", "heartbeat_node", "central_server", "installer"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

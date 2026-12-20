@@ -1,0 +1,18 @@
+# Phase 7 preparation only. Provision trusted TLS certificates before use.
+server {
+    listen 443 ssl http2;
+    server_name lab.cai-server.site;
+    ssl_certificate /etc/letsencrypt/live/lab.cai-server.site/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/lab.cai-server.site/privkey.pem;
+    root /srv/lab-monitor/distribution;
+    autoindex off;
+    add_header X-Content-Type-Options nosniff always;
+    location = /install.sh { try_files /install.sh =404; default_type text/plain; }
+    location = /releases/stable.json { try_files /releases/stable.json =404; default_type application/json; }
+    location = /releases/stable.json.sig { try_files /releases/stable.json.sig =404; }
+    location ~ ^/releases/[0-9]+\.[0-9]+\.[0-9]+/(manifest\.json|release-signature|checksums\.sha256|lab-monitor-[0-9]+\.[0-9]+\.[0-9]+-linux-x64\.tar\.gz|LabMonitorSetup-[0-9]+\.[0-9]+\.[0-9]+-x64\.exe)$ {
+        try_files $uri =404;
+    }
+    location = /download/windows { return 404; } # Enable only after native artifact release approval.
+    location / { return 404; }
+}

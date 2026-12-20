@@ -1,6 +1,6 @@
 # Project context
 
-Status: Phase 5 Windows agent source, installer preparation, and shared diagnostics implemented on 2026-12-20 under explicit user approval. Native Windows build and validation remain outstanding; Phase 6 has not started.
+Status: Phase 5B Git/release/installer implementation completed on 2026-12-20, with native deployment gates outstanding. Phase 5A baseline was committed on main. Native Windows build and validation remain outstanding; Phase 6 has not started.
 
 ## Goal
 
@@ -83,3 +83,11 @@ Baseline 31 tests passed. Expanded suite: 41 passed on isolated Python 3.12.16, 
 ## Next gate
 
 Review Phase 5 portable implementation and complete native Windows build/power/install validation before any production-readiness claim. Phase 6 macOS work requires separate approval.
+
+## Phase 5B release and installer work
+
+- User authorized Git and explicitly chose the existing **public** `Siddharth-Balakrishnan/lab-monitor` repository after initially requesting private. Initial Phase 5A baseline commit `9166a55` was reviewed for records/secrets and pushed to `main`; Phase 5B is on `feature/phase-5b-installer-distribution`. No force push or merge.
+- Added POSIX signed bootstrap, immutable versioned Linux bundle builder, offline wheelhouse, Ed25519 manifest/artifact verification, shared Rich/Questionary installer, RIT logo converted from the supplied JPEG into pre-rendered terminal ANSI variants, GitHub Actions CI/build workflows, and Nginx examples for future domain split.
+- Development-signed Linux 0.5.1 bundle (3,668,219 bytes) built with a private key outside the repository. Offline Python 3.12 wheel installation with `--no-index`, Ed25519 verification, and a local HTTP curl-to-sh unattended dry run passed. The expanded test suite passed 65/65 on Python 3.12 Linux; existing 58 tests remain passing. No privileged system install or CAI deployment was performed.
+- Terminal screenshots under `docs/installer-*.png` are actual xterm captures of clearly marked simulated demonstrations at 80/100/120 columns on dark/light backgrounds. Native Windows packaging, Inno compilation, Windows power behavior, Linux systemd install/upgrade, logind cancellation, Docker volume lifecycle, and macOS feasibility remain separate gates.
+- Production signing keys are not provisioned. The source bootstrap fails closed until a trusted production public key is pinned during release preparation. No Windows/macOS artifact is advertised.

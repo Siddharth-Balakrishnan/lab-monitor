@@ -1,0 +1,25 @@
+name: windows-package
+on: [workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  native-build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - shell: pwsh
+        run: installers/windows/build.ps1
+      - shell: pwsh
+        run: |
+          choco install innosetup --yes --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installers\windows\LabMonitor.iss
+          if (!(Test-Path installers/windows/Output/LabMonitorSetup-0.5.0-x64.exe)) { throw 'Installer missing' }
+      - shell: pwsh
+        run: |
+          if (!(Test-Path dist/LabMonitorCLI/lab-monitor.exe)) { throw 'CLI executable missing' }
+          if (!(Test-Path dist/LabMonitorService/lab-monitor-service.exe)) { throw 'Service executable missing' }
+          Write-Host 'Inno Setup compilation and native power validation remain release gates.'

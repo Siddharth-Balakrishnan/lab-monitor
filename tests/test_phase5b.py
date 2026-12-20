@@ -1,0 +1,136 @@
+"""Release, bootstrap, installer decisions, and terminal fallback tests."""
+from __future__ import annotations
+
+import functools
+import http.server
+import io
+import json
+import os
+import subprocess
+import tarfile
+import threading
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+from rich.console import Console
+
+from agent.core.config import initialize_config
+from installer.core import compatibility, make_plan, install
+from installer.release import safe_extract, sha256, sign, validate_manifest, verify_artifact, verify_signature
+from installer.ui import header
+
+ROOT=Path(__file__).resolve().parents[1]
+
+
+def test_compatibility_and_identity_before_enrollment(tmp_path: Path):
+    bundle=tmp_path/'bundle'; bundle.mkdir(); (bundle/'release-info.json').write_text('{"version":"0.5.1"}')
+    assert compatibility(system='Darwin',machine='x86_64',python_version=(3,12),service_manager=True)[0].status=='FAIL'
+    assert compatibility(system='Linux',machine='aarch64',python_version=(3,12),service_manager=True)[1].status=='FAIL'
+    credential=tmp_path/'credential'
+    plan=make_plan(bundle,lab='LAB-01',url='https://node.example.invalid',credential=credential,directory=tmp_path/'data')
+    UUID(plan.device_id)
+    assert not credential.exists()  # UUID exists before credential provisioning
+    with pytest.raises(ValueError): make_plan(bundle,lab='../bad',url='https://node.example.invalid',credential=credential,directory=tmp_path/'data')
+    credential.write_text('private-token')
+    progress=[]
+    install(plan,dry_run=True,progress=progress.append)
+    assert progress and not (tmp_path/'data').exists()
+    config=initialize_config(tmp_path/'data',laboratory_id='LAB-01',heartbeat_node_url='https://node.example.invalid',credential_file=str(credential),hostname='real-host')
+    upgraded=make_plan(bundle,lab='LAB-01',url='https://node.example.invalid',credential=credential,directory=tmp_path/'data')
+    assert upgraded.device_id==config.device_id and upgraded.upgrade
+    with pytest.raises(ValueError): make_plan(bundle,lab='LAB-02',url='https://node.example.invalid',credential=credential,directory=tmp_path/'data')
+
+
+def test_logo_and_plain_fallback(tmp_path: Path, monkeypatch):
+    monkeypatch.delenv("NO_COLOR", raising=False)
+    bundle=tmp_path/'bundle'; branding=bundle/'branding'; branding.mkdir(parents=True)
+    (branding/'rit-narrow-dark-truecolor.ans').write_text('\x1b[34m▀\x1b[0m\n')
+    plain=io.StringIO(); header(Console(file=plain,width=40,color_system=None),bundle,plain=True)
+    assert 'RIT | LAB MONITOR' in plain.getvalue()
+    colored=io.StringIO(); header(Console(file=colored,width=80,force_terminal=True,color_system='truecolor'),bundle)
+    assert '▀' in colored.getvalue()
+
+
+def test_signature_checksum_and_safe_extract(tmp_path: Path):
+    private=tmp_path/'private.pem'; public=tmp_path/'public.pem'
+    subprocess.run(['openssl','genpkey','-algorithm','Ed25519','-out',str(private)],check=True,capture_output=True)
+    subprocess.run(['openssl','pkey','-in',str(private),'-pubout','-out',str(public)],check=True,capture_output=True)
+    artifact=tmp_path/'lab-monitor-0.5.1-linux-x64.tar.gz'
+    with tarfile.open(artifact,'w:gz') as archive:
+        payload=b'hello'; info=tarfile.TarInfo('lab-monitor-0.5.1/install.sh'); info.size=len(payload); archive.addfile(info,io.BytesIO(payload))
+    manifest={'schema_version':1,'version':'0.5.1','artifacts':[{'name':artifact.name,'os':'linux','architecture':'x86_64','size':artifact.stat().st_size,'sha256':sha256(artifact),'url':'http://127.0.0.1/test'}]}
+    path=tmp_path/'manifest.json'; path.write_text(json.dumps(manifest))
+    signature=tmp_path/'signature'; sign(path,private,signature)
+    verify_signature(path,signature,public)
+    verify_artifact(validate_manifest(path),artifact)
+    safe_extract(artifact,tmp_path/'extract')
+    path.write_text(path.read_text()+' ')
+    with pytest.raises(ValueError): verify_signature(path,signature,public)
+    path.write_text(json.dumps(manifest))
+    artifact.write_bytes(artifact.read_bytes()+b'x')
+    with pytest.raises(ValueError): verify_artifact(manifest,artifact)
+    invalid=tmp_path/'invalid.json'; invalid.write_text('{}')
+    with pytest.raises(ValueError): validate_manifest(invalid)
+    bad=tmp_path/'bad.tar.gz'
+    with tarfile.open(bad,'w:gz') as archive:
+        info=tarfile.TarInfo('../escape'); info.size=1; archive.addfile(info,io.BytesIO(b'x'))
+    with pytest.raises(ValueError): safe_extract(bad,tmp_path/'extract')
+
+
+def test_git_excludes_machine_data(tmp_path: Path):
+    paths=['central-data/config.json','node-data/devices/abc/events/2026-12.jsonl','agent-data/credential','build/fake.exe','dist/fake.whl']
+    result=subprocess.run(['git','check-ignore','--stdin'],input='\n'.join(paths)+'\n',cwd=ROOT,text=True,capture_output=True,check=True)
+    assert set(result.stdout.splitlines())==set(paths)
+
+
+def test_signed_curl_to_sh_bootstrap_fixture(tmp_path: Path):
+    private=tmp_path/'dev.key'; public=tmp_path/'dev.pub'
+    subprocess.run(['openssl','genpkey','-algorithm','Ed25519','-out',str(private)],check=True,capture_output=True)
+    subprocess.run(['openssl','pkey','-in',str(private),'-pubout','-out',str(public)],check=True,capture_output=True)
+    release=tmp_path/'releases'/'0.5.1'; release.mkdir(parents=True)
+    artifact=release/'lab-monitor-0.5.1-linux-x64.tar.gz'
+    with tarfile.open(artifact,'w:gz') as archive:
+        payload=b'#!/bin/sh\necho VERIFIED_FIXTURE_LAUNCHED\n'; info=tarfile.TarInfo('lab-monitor-0.5.1/install.sh'); info.size=len(payload); info.mode=0o755; archive.addfile(info,io.BytesIO(payload))
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self,*args): pass
+    handler=functools.partial(Quiet,directory=str(tmp_path))
+    server=http.server.ThreadingHTTPServer(('127.0.0.1',0),handler)
+    thread=threading.Thread(target=server.serve_forever,daemon=True); thread.start()
+    base=f'http://127.0.0.1:{server.server_port}'
+    manifest={'schema_version':1,'version':'0.5.1','artifacts':[{'name':artifact.name,'os':'linux','architecture':'x86_64','size':artifact.stat().st_size,'sha256':sha256(artifact),'url':base+'/releases/0.5.1/'+artifact.name}]}
+    (release/'manifest.json').write_text(json.dumps(manifest)); sign(release/'manifest.json',private,release/'release-signature')
+    stable={'schema_version':1,'version':'0.5.1','manifest_url':base+'/releases/0.5.1/manifest.json','manifest_signature_url':base+'/releases/0.5.1/release-signature'}
+    (tmp_path/'releases'/'stable.json').write_text(json.dumps(stable)); sign(tmp_path/'releases'/'stable.json',private,tmp_path/'releases'/'stable.json.sig')
+    (tmp_path/'install.sh').write_bytes((ROOT/'distribution/install.sh').read_bytes())
+    env=dict(os.environ,LAB_MONITOR_BASE_URL=base,LAB_MONITOR_TRUSTED_KEY_FILE=str(public),LAB_MONITOR_PYTHON=os.sys.executable,LAB_MONITOR_UNATTENDED='1')
+    try:
+        command=f'curl -fsSL {base}/install.sh | sh'
+        ok=subprocess.run(['sh','-c',command],env=env,text=True,capture_output=True,timeout=30)
+        assert ok.returncode==0,ok.stderr
+        assert 'VERIFIED_FIXTURE_LAUNCHED' in ok.stdout
+        (release/'release-signature').write_bytes(b'invalid')
+        bad=subprocess.run(['sh','-c',command],env=env,text=True,capture_output=True,timeout=30)
+        assert bad.returncode!=0 and 'signature' in bad.stderr.lower()
+    finally:
+        server.shutdown(); server.server_close()
+
+
+def test_unattended_offline_dry_run_and_redaction(tmp_path: Path, monkeypatch, capsys):
+    from installer.cli import workflow
+    bundle=tmp_path/'bundle'; bundle.mkdir(); (bundle/'release-info.json').write_text('{"version":"0.5.1"}')
+    credential=tmp_path/'credential'; credential.write_text('super-secret-device-value')
+    monkeypatch.setenv('LAB_MONITOR_ACCEPT','1')
+    monkeypatch.setenv('LAB_MONITOR_LAB_ID','LAB-01')
+    monkeypatch.setenv('LAB_MONITOR_NODE_URL','http://127.0.0.1:9')
+    monkeypatch.setenv('LAB_MONITOR_CREDENTIAL_SOURCE',str(credential))
+    assert workflow(bundle,unattended=True,dry_run=True)==0
+    output=capsys.readouterr().out
+    assert 'Dry run' in output and 'super-secret-device-value' not in output
+
+
+def test_public_download_config_is_static_only():
+    config=(ROOT/'infrastructure/nginx/lab.cai-server.site.conf.example').read_text()
+    assert 'autoindex off' in config and 'location / { return 404; }' in config
+    assert 'location = /download/windows { return 404; }' in config
+    assert 'proxy_pass' not in config
