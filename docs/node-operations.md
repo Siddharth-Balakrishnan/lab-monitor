@@ -1,0 +1,64 @@
+# Phase 2 heartbeat node operations and API
+
+The node is one process for one laboratory. It accepts only provisioned device IDs with their own bearer credentials. Administrative reads use a separate bearer token. It stores history in JSONL, metadata and credentials in JSON, and keeps current heartbeat freshness in memory. Phase 3 adds independent central forwarding; see `central-operations.md`.
+
+## Native Python start
+
+Install Python 3.12+ dependencies with `uv sync --extra node --extra linux --extra test` for development, or install the package with `[node]` on the node host. Use a private data directory outside the source tree in production. Example with local paths:
+
+```sh
+uv run --extra node lab-monitor-node --data-dir ./node-data init --lab LAB-01 --admin-token-file ./admin-token
+uv run --extra node lab-monitor-node --data-dir ./node-data add-device --device-id DEVICE_UUID --token-file ./device-token
+uv run --extra node lab-monitor-node --data-dir ./node-data serve --host 127.0.0.1 --port 8000
+```
+
+`DEVICE_UUID` comes from `lab-monitor config show` on the agent after local initialization. Provisioning refuses duplicates or laboratory reassignment. The generated token files are mode 0600; keep them in administrator-controlled storage, copy each device token to its agent's restricted credential file, and set `credential_file` in that agent's configuration. Restart the node after adding devices so its in-memory registration is refreshed. Never put a token in a shell argument, URL, or log. The admin token is required for `GET /api/v1/devices*`. `init --unreachable-threshold 90` sets the liveness threshold (seconds); restart after changing it.
+
+For local HTTP development use `http://127.0.0.1:8000` as the agent node URL. The agent accepts HTTP only for loopback addresses. Production agents require HTTPS with certificate verification. Terminate TLS at a trusted reverse proxy or provide HTTPS at the service boundary; use a hostname that resolves to the proxy, set access controls, and forward bearer headers without logging them. Do not expose plain HTTP beyond a trusted loopback/local test.
+
+## Docker Compose preparation
+
+From `infrastructure/`, copy `node.env.example` to `.env`, then run `docker compose build`. The Compose file binds the service to loopback by default, runs as UID 10001, and mounts a persistent named volume `node-data` at `/data`. Initialize before starting the service:
+
+```sh
+docker compose run --rm heartbeat-node lab-monitor-node --data-dir /data init --lab LAB-01 --admin-token-file /data/admin-token
+docker compose run --rm heartbeat-node lab-monitor-node --data-dir /data add-device --device-id DEVICE_UUID --token-file /data/device-token
+docker compose up -d heartbeat-node
+```
+
+Copy token files out through an administrator-only workflow, then remove plaintext copies from the node volume after securely storing them; the node retains only hashes in `credentials.json`. Compose uses `/health` for its health check. The image build and CLI smoke test passed; a containerized node service and persistent-volume lifecycle have not been exercised. A production deployment needs TLS, persistent volume backups, and node host permissions reviewed first.
+
+## HTTP endpoints
+
+All POST bodies use JSON and `Authorization: Bearer <device-token>`. Only registered device IDs in this node's configured lab are accepted. The request body limit is 1 MiB and event batch limit is 100. Acknowledged event IDs mean JSONL append and `fsync` completed. A duplicate identical event ID is acknowledged again; a conflicting ID is rejected. A lost response can be safely retried.
+
+- `GET /health`: public liveness, returns `{"status":"ok","laboratory_id":"LAB-01"}`.
+- `POST /api/v1/heartbeats` (also `/api/v1/agent/heartbeat`): body includes `schema_version`, `laboratory_id`, `device_id`, `power_session_id`, `system_hostname`, optional `display_name`, `operating_system`, and UTC `sent_at`. Returns `{"schema_version":1,"received_at":"...Z"}`. Heartbeats update metadata and in-memory freshness, never historical JSONL.
+- `POST /api/v1/events/batch` (also `/api/v1/agent/events`): body includes `schema_version`, `laboratory_id`, `device_id`, and `events` following `docs/api-contracts.md`. Returns `acknowledged_event_ids` and per-event `rejected` codes. Valid events in mixed batches are durably stored before acknowledgment.
+- `GET /api/v1/devices`, `GET /api/v1/devices/{device_id}`, `GET /api/v1/devices/{device_id}/events`: require the administrator bearer token; return metadata/status or stored history. No credentials or token hashes are returned.
+
+Example local request after provisioning (illustrative; keep the real bearer value in a restricted file or client secret store):
+
+```http
+POST /api/v1/heartbeats HTTP/1.1
+Content-Type: application/json
+Authorization: Bearer <device-token>
+
+{"schema_version":1,"laboratory_id":"LAB-01","device_id":"DEVICE_UUID","power_session_id":"linux:BOOT_ID","system_hostname":"labpc-01","operating_system":"linux","sent_at":"2026-12-19T08:00:30Z"}
+```
+
+`400` indicates invalid envelope or heartbeat, `401` invalid/missing credential, `413` oversize body, `415` wrong content type, and `503` unavailable durable storage. Individual invalid events are returned in `rejected` without acknowledging those IDs. The agent retries transient failures; do not interpret an HTTP timeout as proof of failed storage.
+
+## Availability and restart behavior
+
+Default heartbeat interval is 30 seconds and the node expires live heartbeats after 90 seconds using monotonic elapsed time since receipt. Fresh heartbeat means `ONLINE`. A confirmed shutdown for the latest power session means `SHUTDOWN` once no fresher heartbeat exists. Expired heartbeat without confirmed shutdown means `UNREACHABLE`. A registered device with no activity is `NEVER SEEN`. After node restart, history is reconstructed but prior live heartbeat freshness is not trusted; a device with history and no new heartbeat is `UNKNOWN` unless its latest session has a confirmed shutdown. Delayed old shutdowns do not replace a newer live status. No missing heartbeat creates a shutdown record.
+
+## Storage and forwarding preparation
+
+`node-data/config.json` identifies the lab, stable node UUID, threshold, and optional central URL/credential-file path; `credentials.json` stores device token hashes. Each `devices/<device-id>/device.json` stores latest metadata and heartbeat receipt time. Events are stored under `devices/<device-id>/events/YYYY-MM.jsonl`. `forwarding-state/state.json` holds acknowledged central event IDs. The Phase 3 `CentralForwarder` sends bounded idempotent batches and updates that file only after central durable acknowledgment. The separate background loop sends status snapshots without adding historical events. `logs/node.log` stores diagnostics.
+
+The node must run one worker per data directory. Parallel HTTP requests are serialized around file mutations by a process lock. Multiple Uvicorn workers or independent node processes pointing at the same directory are unsupported. Back up the persistent volume; deleting it loses the node's copies and credentials, although original agent histories remain on the computers.
+
+## Phase 5 connection diagnostics
+
+An enrolled agent can call `GET /api/v1/diagnostics/device/{device_id}` with its own bearer credential. This non-mutating endpoint reports the node's central forwarding status and pending event count without generating a heartbeat or historical event. The agent CLI `lab-monitor test --json` checks this endpoint; central outage is a warning for local installation. The node now persists the last successful central status snapshot time in `forwarding-state/state.json` so diagnostics can distinguish recent central contact from an old event acknowledgment.

@@ -1,0 +1,154 @@
+"""Administrative provisioning and native node runner."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import secrets
+import logging
+from uuid import uuid4
+from urllib.parse import urlparse
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+from typing import Sequence
+
+import uvicorn
+
+from agent.storage.files import atomic_json, ensure_directory, read_json
+from agent.storage.lock import AgentLock
+from heartbeat_node.api import create_app
+from heartbeat_node.store import token_hash, valid_id
+from heartbeat_node.forwarding import ForwardingState
+from shared.events import LAB_ID
+from agent.core.logging import JsonFormatter
+
+
+def provision(directory: Path, laboratory_id: str, admin_token_file: Path, threshold: int = 90) -> None:
+    if not LAB_ID.fullmatch(laboratory_id) or not 1 <= threshold <= 3600:
+        raise ValueError("invalid laboratory ID or threshold")
+    ensure_directory(directory)
+    config_path = directory / "config.json"
+    existing = read_json(config_path)
+    if existing and existing.get("laboratory_id") != laboratory_id:
+        raise ValueError("node already belongs to another laboratory")
+    config = existing or {"schema_version": 1, "laboratory_id": laboratory_id}
+    config["unreachable_threshold_seconds"] = threshold
+    if not config.get("node_id"):
+        config["node_id"] = str(uuid4())
+    atomic_json(config_path, config)
+    credentials_path = directory / "credentials.json"
+    if not credentials_path.exists():
+        token = secrets.token_urlsafe(32)
+        admin_token_file.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(admin_token_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            os.write(fd, (token + "\n").encode())
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        atomic_json(credentials_path, {"schema_version": 1, "admin_hash": token_hash(token), "devices": {}})
+    ensure_directory(directory / "devices")
+    ensure_directory(directory / "forwarding-state")
+    ensure_directory(directory / "logs")
+    forwarding = ForwardingState(directory / "forwarding-state" / "state.json")
+    if not forwarding.path.exists():
+        atomic_json(forwarding.path, forwarding.read())
+
+
+def add_device(directory: Path, device_id: str, token_file: Path) -> None:
+    device_id = valid_id(device_id)
+    credential_path = directory / "credentials.json"
+    credentials = read_json(credential_path)
+    if not isinstance(credentials, dict):
+        raise ValueError("node not initialized")
+    if device_id in credentials["devices"]:
+        raise ValueError("device already provisioned")
+    token = secrets.token_urlsafe(32)
+    token_file.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(token_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, (token + "\n").encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    device_dir = directory / "devices" / device_id
+    ensure_directory(device_dir)
+    atomic_json(device_dir / "device.json", {"schema_version": 1, "device_id": device_id, "laboratory_id": read_json(directory / "config.json")["laboratory_id"], "system_hostname": None, "display_name": None, "operating_system": None, "last_heartbeat_received_at": None})
+    credentials["devices"][device_id] = token_hash(token)
+    atomic_json(credential_path, credentials)
+
+
+def configure_central(directory: Path, url: str, credential_file: Path, *, allow_local_http: bool = False) -> None:
+    parsed = urlparse(url)
+    if parsed.scheme != "https" and not (parsed.scheme == "http" and (parsed.hostname in {"localhost", "127.0.0.1", "::1"} or allow_local_http and parsed.hostname == "central")):
+        raise ValueError("HTTPS required outside loopback")
+    if not parsed.netloc or parsed.username or parsed.password or parsed.query or parsed.fragment or not credential_file.is_file():
+        raise ValueError("invalid central URL or credential file")
+    path = directory / "config.json"
+    config = read_json(path)
+    if not isinstance(config, dict):
+        raise ValueError("node not initialized")
+    config["central_url"] = url.rstrip("/")
+    config["central_credential_file"] = str(credential_file)
+    config["allow_insecure_local_http"] = allow_local_http
+    config.setdefault("node_id", str(uuid4()))
+    config.setdefault("central_heartbeat_interval_seconds", 30)
+    config.setdefault("forward_interval_seconds", 60)
+    atomic_json(path, config)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="lab-monitor-node")
+    parser.add_argument("--data-dir", type=Path, default=Path(os.environ.get("LAB_MONITOR_NODE_DATA_DIR", "./node-data")))
+    commands = parser.add_subparsers(dest="command", required=True)
+    init = commands.add_parser("init")
+    init.add_argument("--lab", required=True)
+    init.add_argument("--admin-token-file", type=Path, required=True)
+    init.add_argument("--unreachable-threshold", type=int, default=90)
+    add = commands.add_parser("add-device")
+    add.add_argument("--device-id", required=True)
+    add.add_argument("--token-file", type=Path, required=True)
+    central = commands.add_parser("configure-central")
+    central.add_argument("--url", required=True)
+    central.add_argument("--credential-file", type=Path, required=True)
+    central.add_argument("--allow-local-http", action="store_true", help="local Compose testing only")
+    commands.add_parser("show")
+    serve = commands.add_parser("serve")
+    serve.add_argument("--host", default="127.0.0.1")
+    serve.add_argument("--port", type=int, default=8000)
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "init":
+            ensure_directory(args.data_dir)
+            with AgentLock(args.data_dir / "node.lock"):
+                provision(args.data_dir, args.lab, args.admin_token_file, args.unreachable_threshold)
+        elif args.command == "add-device":
+            with AgentLock(args.data_dir / "node.lock"):
+                add_device(args.data_dir, args.device_id, args.token_file)
+        elif args.command == "configure-central":
+            with AgentLock(args.data_dir / "node.lock"):
+                configure_central(args.data_dir, args.url, args.credential_file, allow_local_http=args.allow_local_http)
+        elif args.command == "show":
+            config = read_json(args.data_dir / "config.json")
+            if not isinstance(config, dict):
+                raise ValueError("node not initialized")
+            if "central_credential_file" in config:
+                config["central_credential_file"] = "[REDACTED]"
+            import json
+            print(json.dumps(config, indent=2))
+        else:
+            with AgentLock(args.data_dir / "node.lock"):
+                handler = RotatingFileHandler(args.data_dir / "logs" / "node.log", maxBytes=2_000_000, backupCount=3)
+                handler.setFormatter(JsonFormatter())
+                logger = logging.getLogger("lab_monitor.node")
+                logger.setLevel(logging.INFO)
+                logger.addHandler(handler)
+                logger.info("heartbeat node starting")
+                uvicorn.run(create_app(args.data_dir), host=args.host, port=args.port, workers=1)
+    except (OSError, ValueError, RuntimeError) as exc:
+        parser.error(str(exc))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

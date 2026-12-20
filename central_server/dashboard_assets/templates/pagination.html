@@ -1,0 +1,1 @@
+{% if pagination.total > pagination.limit %}<nav class="pagination" aria-label="Result pages"><span>Page {{ pagination.page }} · {{ pagination.total }} results</span><span>{% if pagination.previous %}<a href="{{ pagination.previous }}">Previous</a>{% endif %}{% if pagination.next %}<a href="{{ pagination.next }}">Next</a>{% endif %}</span></nav>{% endif %}

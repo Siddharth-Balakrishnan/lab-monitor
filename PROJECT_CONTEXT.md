@@ -1,0 +1,85 @@
+# Project context
+
+Status: Phase 5 Windows agent source, installer preparation, and shared diagnostics implemented on 2026-12-20 under explicit user approval. Native Windows build and validation remain outstanding; Phase 6 has not started.
+
+## Goal
+
+Record real power-session startup, confirmed shutdown, and inferred unexpected shutdown locally; forward durable event batches through a laboratory node to a central file repository; show current availability and historical events in a web dashboard.
+
+## Hard constraints
+
+No Git operations, database, activity surveillance, or uptime/utilization calculations. The agent operates offline and retains all original history. No external deployment without approval.
+
+## Architecture decisions
+
+- Three processes: shared Python agent with platform adapters; one FastAPI node per lab; one FastAPI central server with Jinja2 dashboard.
+- One-writer storage ownership per process/data directory; append-only JSONL with durable acknowledgments, atomic JSON state, and stable UUID identifiers.
+- Agent-to-node and node-to-central use authenticated HTTPS in production and idempotent batch event ingestion. Heartbeats are ephemeral state, separate from event history.
+- Current status is derived from fresh node and device heartbeats plus the latest power session, never solely from history insertion order.
+- macOS native shutdown delivery remains a Phase 6 validation gate; see `docs/platform-power-events.md`.
+
+## Environment observed
+
+Workspace was empty before Phase 0. Development host: Ubuntu 26.04.1 LTS x86_64, Python 3.14.4, Docker Compose v5.8.1, uv 0.13.7. `uv sync --extra linux --extra test` installed an isolated Python 3.12.16 environment and pytest. Windows and macOS build/validation environments were not available.
+
+## Phase 0 validation
+
+Parsed `pyproject.toml` with Python `tomllib`; confirmed all README design-document targets exist, directory skeleton exists, and no `.git` directory was created. Documentation-only scope means no agent, HTTP, service, or installer behavior has been tested.
+
+## Reading order
+
+`docs/technical-spec.md`, `docs/api-contracts.md`, `docs/platform-power-events.md`, `docs/roadmap-and-testing.md`, `docs/linux-manual-testing.md`, `docs/node-operations.md`, `docs/central-operations.md`.
+
+## Phase 1 implementation
+
+- Shared event schema and UTC helpers in `shared/events.py`; typed config and stable UUID in `agent/core/config.py`.
+- Linux boot ID/boot-time adapter, logind delay-inhibitor watcher, startup/recovery/confirmed-shutdown state machine, periodic local checkpoints, structured rotating log.
+- Durable JSONL append, incomplete-tail archive and repair, atomic JSON files, single-instance flock, persistent sync acknowledgment state and mockable transport interface.
+- Linux systemd unit, install/uninstall scripts, administrative CLI, and isolated tests. No node, central server, real network transport, or dashboard code.
+- Linux service has not been installed or power-tested on this development host. A real disposable VM test is required to verify logind notification behavior and installation.
+
+## Phase 1 validation
+
+`uv run --extra linux --extra test pytest -q`: 18 passed on isolated Python 3.12.16. `bash -n` passed for both Linux scripts; Python compile check passed; `uv build` produced source and wheel artifacts; CLI `--version` printed 0.1.0. Native reboot/poweroff, systemd service operation, and package installation were not run. No production network sync or shutdown upload exists in Phase 1. See `docs/linux-manual-testing.md` for the separate validation procedure.
+
+## Phase 2 implementation
+
+- Agent uses authenticated `httpx` requests for 30-second heartbeats and 60-second pending-event sync, bounded batches, local acknowledgment state, exponential backoff with jitter, and a single-flight network worker. Confirmed-shutdown callback persists first, then retries within its configured budget.
+- One-lab FastAPI node supports per-device provisioning, bearer authentication, durable JSONL event ingestion, deduplication after restart, in-memory heartbeat freshness, status reads, and administrative read APIs. Registered device metadata and last heartbeat receipt are atomically stored. A node restart does not restore live heartbeat freshness.
+- `ForwardingState` and `CentralForwarder` protocol prepare for Phase 3 without transmitting to a central server. Dockerfile and Compose configuration are prepared with persistent volume and health check.
+- No central server, dashboard, database, message broker, Git repository, or external deployment was created.
+
+## Phase 2 validation and limits
+
+Baseline Phase 1 suite: 18 passed. Combined suite: 31 passed on isolated Python 3.12.16, including a real localhost Uvicorn integration test with two simulated agents, offline/recovery, duplicate/lost acknowledgment, restart, concurrency, status expiry, malformed inputs, and shutdown deadline cases. `docker compose config`, Docker image build, image CLI smoke test, Python compilation, and Linux shell syntax checks passed. The test client emitted third-party deprecation warnings; tests passed. Containerized node service operation was not exercised. Native Linux logind shutdown/reboot and systemd installation remain unvalidated. Cancellation of an OS shutdown request after `PrepareForShutdown(true)` may leave a recorded notification; this needs native validation and a policy decision if reproducible. Package version is 0.2.0.
+
+## Phase 3 implementation
+
+- Central FastAPI service and CLI provision multiple laboratories, separate node tokens, and an administrator token. Central stores events by lab/device/month in durable JSONL, deduplicates across restarts, and exposes lab/device summaries, filtered history, CSV and JSONL exports.
+- Each lab node has a stable node UUID and optional central URL/credential file. A separate background worker sends bounded event batches and paginated live snapshots, persists central acknowledgments, and retries with exponential backoff. Agent-to-node ingestion remains independent of central availability.
+- Central liveness uses server receipt plus monotonic elapsed time. Current device status becomes `UNKNOWN` when its node expires, after central restart before a new snapshot, or when a new snapshot omits the device. Last-known status remains in metadata. Historical event batches cannot make devices online.
+- Version 1 event schema remains unchanged. `docs/platform-power-events.md` describes a proposed separate append-only correction record if native tests confirm shutdown cancellation can leave an incorrect shutdown event.
+- `infrastructure/compose.yaml` now includes separate central and node persistent volumes; `compose.multi-lab.yaml` prepares a second lab node. No dashboard frontend, database, Git repository, or external deployment was added.
+
+## Phase 3 validation and outstanding work
+
+Baseline 31 tests passed. Expanded suite: 41 passed on isolated Python 3.12.16, including real localhost central + two lab nodes + four agents, a central outage and recovery, duplicate/lost acknowledgment, central/node restart, multi-lab isolation, status expiry, out-of-order history, filtering/exports, concurrent uploads, 51-device paginated snapshot, and incomplete JSONL recovery. Third-party TestClient deprecation warnings remain. Package build, central CLI version, node CLI help, Python compilation, Linux shell syntax, combined Compose configuration, both Docker image builds, and image CLI smoke checks passed. Native Linux logind shutdown behavior, actual systemd installation/upgrade, canceled-shutdown semantics, Docker persistent-volume lifecycle, and future Windows/macOS validation remain open. No CAI server deployment occurred.
+
+## Phase 4 implementation and validation
+
+- The existing central FastAPI process now serves Jinja2 dashboard pages, local CSS/JavaScript, cookie-protected browser refresh and export routes. The bearer-authenticated central API remains unchanged.
+- In-memory opaque browser sessions use the existing admin credential verifier, HttpOnly/SameSite cookies, expiry, logout, CSRF fields, and per-address login throttling. Production HTTPS must enable `dashboard_secure_cookies`.
+- Overview, laboratories, scoped computer details, searchable/paginated inventory, and filtered/paginated history are implemented. Unexpected shutdown discovery and last-known-active times are distinguished from the unknown exact shutdown time. Presentation defaults to Asia/Kolkata while records remain UTC.
+- The 41-test baseline passed after the two Phase 3 fixture corrections: a fixed historical shutdown clock and device selection by UUID. Neither changed the event-order or status assertions. Phase 4 adds six dashboard tests. The full 47-test suite passed; Chrome headless checks passed at desktop and 390 px mobile widths. Screenshots are `docs/dashboard-desktop.png` and `docs/dashboard-mobile.png`. Wheel packaging and central Docker image build passed. Browser engines beyond Chrome and physical devices remain untested.
+- Native Linux logind shutdown behavior, actual systemd install/upgrade, canceled-shutdown semantics, Docker persistent-volume lifecycle, and Windows/macOS validation remain outstanding. No deployment was made.
+
+## Phase 5 implementation and validation
+
+- Shared event/session and HTTP transport code now select the Windows OS label through the platform adapter. A Windows power-state file tracks kernel boot epoch and a separate user-visible session UUID, including a new session after a confirmed preshutdown with unchanged kernel epoch (Fast Startup candidate). Portable tests cover normal service restart, shutdown, unexpected power loss, upgrade identity preservation, and offline event synchronization.
+- pywin32 SCM service source accepts preshutdown, persists a shutdown event before bounded sync, and treats ordinary stop as service stop only. ProgramData is the default data directory; a Windows-compatible lock path uses `msvcrt`. PyInstaller onedir CLI/service specifications, Windows build script, Inno Setup wizard, and pre-enrollment connection test source are prepared. Neither Windows executable nor installer has been built or run on this Linux host.
+- Shared diagnostics check local configuration/storage/credential, service state, genuine heartbeat receipt, pending events, DNS/TCP/TLS, node health and membership, authenticated read-only device enrollment, and central forwarding status reported by the node. The CLI exposes `test --json`, `doctor`, `service status`, and a safe sync request marker. Linux installer offers interactive or unattended connection checks and post-install service checks. Future macOS installer acceptance is documented; no macOS code was added.
+- The original 47 tests passed at Phase 5 baseline. Eleven portable Phase 5 tests were added; the full suite passed 58/58 on Linux (26 third-party TestClient deprecation warnings). `uv build` produced a wheel containing the Windows adapter and service modules; Python compilation, Linux shell syntax, and CLI version checks passed. No Git metadata exists. Native Windows behavior, Inno compilation, pywin32 frozen-service hosting, ACLs, and real Fast Startup remain mandatory acceptance gates. Linux logind shutdown/cancellation and Docker volume lifecycle validation also remain open.
+
+## Next gate
+
+Review Phase 5 portable implementation and complete native Windows build/power/install validation before any production-readiness claim. Phase 6 macOS work requires separate approval.

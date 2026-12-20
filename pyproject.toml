@@ -1,0 +1,29 @@
+[project]
+name = "lab-monitor"
+version = "0.5.0"
+description = "File-based laboratory computer monitoring system (Phase 0 foundation)"
+requires-python = ">=3.12"
+dependencies = ["psutil", "httpx>=0.27,<1"]
+
+[project.optional-dependencies]
+linux = ["dbus-next>=0.2.3,<1"]
+windows = ["pywin32>=306; sys_platform == 'win32'"]
+test = ["pytest>=8,<10"]
+node = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1"]
+central = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "jinja2>=3.1,<4", "python-multipart>=0.0.9"]
+server = ["jinja2"]
+
+[project.scripts]
+lab-monitor = "agent.cli:main"
+lab-monitor-node = "heartbeat_node.cli:main"
+lab-monitor-central = "central_server.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["agent", "shared", "heartbeat_node", "central_server"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

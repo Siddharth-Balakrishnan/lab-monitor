@@ -1,0 +1,240 @@
+"""Server-rendered dashboard and cookie-protected browser endpoints."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+import secrets
+from datetime import date, datetime, time, timezone, timedelta
+from pathlib import Path
+from urllib.parse import urlencode
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+
+from central_server.browser_auth import BrowserAuth, BrowserSession
+from central_server.store import CentralStore
+from shared.events import parse_utc, utc_string
+
+ROOT = Path(__file__).parent / "dashboard_assets"
+
+
+def install_dashboard(app, store: CentralStore) -> None:
+    config = json.loads((store.directory / "config.json").read_text())
+    zone_name = config.get("dashboard_timezone", "Asia/Kolkata")
+    zone = ZoneInfo(zone_name)
+    secure = bool(config.get("dashboard_secure_cookies", False))
+    auth = BrowserAuth(store.authenticate_admin)
+    app.state.browser_auth = auth
+    templates = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=select_autoescape(["html"]), enable_async=False)
+    router = APIRouter()
+    app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="dashboard-assets")
+
+    def local(value: str | None) -> str:
+        if not value:
+            return "—"
+        try:
+            return parse_utc(value).astimezone(zone).strftime("%d %b %Y, %I:%M:%S %p")
+        except ValueError:
+            return "—"
+
+    templates.filters["local"] = local
+
+    def session(request: Request) -> BrowserSession:
+        current = auth.get(request.cookies.get("lab_monitor_session"))
+        if current is None:
+            raise HTTPException(401, "session expired")
+        return current
+
+    def html(request: Request, name: str, **values) -> HTMLResponse:
+        current = session(request)
+        body = templates.get_template(name).render(request=request, csrf=current.csrf, zone=zone_name, path=request.url.path, **values)
+        return HTMLResponse(body, headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
+
+    def all_devices(lab: str | None = None) -> list[dict]:
+        return [store.device(lab_id, device_id) for lab_id in sorted(store.labs) if lab is None or lab == lab_id for device_id in sorted(store.devices[lab_id])]
+
+    def latest(device: dict, kind: str) -> str | None:
+        records = store.query_events(lab_id=device["laboratory_id"], device_id=device["device_id"], event_type=kind)
+        return records[-1]["event_timestamp"] if records else None
+
+    def decorate(devices: list[dict]) -> list[dict]:
+        result = []
+        for device in devices:
+            row = dict(device)
+            row["name"] = row.get("display_name") or row.get("system_hostname") or row["device_id"]
+            row["last_startup"] = latest(row, "startup")
+            row["last_shutdown"] = latest(row, "shutdown")
+            result.append(row)
+        return result
+
+    def date_filters(request: Request) -> dict:
+        query = request.query_params
+        values = {("lab_id" if key == "laboratory_id" else key): query.get(key) or None for key in ("laboratory_id", "device_id", "name", "operating_system", "event_type", "power_session_id")}
+        for key, target in (("from_date", "from_at"), ("to_date", "to_at")):
+            raw = query.get(key)
+            if raw:
+                try:
+                    day = date.fromisoformat(raw)
+                except ValueError:
+                    raise HTTPException(400, "invalid date") from None
+                if key == "to_date":
+                    day += timedelta(days=1)
+                values[target] = utc_string(datetime.combine(day, time.min, zone))
+        return values
+
+    def paging(request: Request, total: int, limit: int = 25) -> dict:
+        try:
+            page = max(1, int(request.query_params.get("page", "1")))
+        except ValueError:
+            raise HTTPException(400, "invalid page") from None
+        query = dict(request.query_params)
+        query.pop("page", None)
+        base = request.url.path + ("?" + urlencode(query) + "&" if query else "?") + "page="
+        return {"page": page, "limit": limit, "offset": (page - 1) * limit, "total": total, "previous": base + str(page - 1) if page > 1 else None, "next": base + str(page + 1) if page * limit < total else None}
+
+    @router.get("/login", response_class=HTMLResponse)
+    def login_page(request: Request):
+        if auth.get(request.cookies.get("lab_monitor_session")):
+            return RedirectResponse("/", status_code=303)
+        nonce = secrets.token_urlsafe(24)
+        response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=False), headers={"Cache-Control": "no-store"})
+        response.set_cookie("lab_monitor_login", nonce, httponly=True, samesite="strict", secure=secure, max_age=600)
+        return response
+
+    @router.post("/login")
+    async def login_submit(request: Request):
+        form = await request.form()
+        nonce = form.get("nonce", "")
+        if not isinstance(nonce, str) or not secrets.compare_digest(nonce, request.cookies.get("lab_monitor_login", "")) or not nonce:
+            raise HTTPException(403, "invalid login form")
+        credential = str(form.get("credential", ""))
+        address = request.client.host if request.client else "unknown"
+        result = auth.login(credential, address)
+        if result is None:
+            response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=True), status_code=401, headers={"Cache-Control": "no-store"})
+            return response
+        identifier, _ = result
+        response = RedirectResponse("/", status_code=303)
+        response.set_cookie("lab_monitor_session", identifier, httponly=True, samesite="strict", secure=secure, max_age=auth.lifetime)
+        response.delete_cookie("lab_monitor_login")
+        return response
+
+    @router.post("/logout")
+    async def logout(request: Request):
+        current = session(request)
+        form = await request.form()
+        submitted = str(form.get("csrf", ""))
+        if not secrets.compare_digest(submitted, current.csrf):
+            raise HTTPException(403, "invalid request token")
+        auth.logout(request.cookies.get("lab_monitor_session"))
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie("lab_monitor_session")
+        return response
+
+    @router.get("/")
+    def overview(request: Request):
+        session(request)
+        labs = [store.lab(lab_id) for lab_id in sorted(store.labs)]
+        devices = all_devices()
+        for lab in labs:
+            lab["counts"] = {status: sum(device["laboratory_id"] == lab["laboratory_id"] and device["status"] == status for device in devices) for status in ("ONLINE", "SHUTDOWN", "UNREACHABLE", "UNKNOWN", "NEVER SEEN")}
+        recent = store.query_events()[-10:][::-1]
+        return html(request, "overview.html", summary=store.summary(), labs=labs, recent=recent)
+
+    @router.get("/laboratories")
+    def laboratories(request: Request):
+        session(request)
+        labs = [store.lab(lab_id) for lab_id in sorted(store.labs)]
+        devices = all_devices()
+        for lab in labs:
+            lab["counts"] = {status: sum(device["laboratory_id"] == lab["laboratory_id"] and device["status"] == status for device in devices) for status in ("ONLINE", "SHUTDOWN", "UNREACHABLE", "UNKNOWN", "NEVER SEEN")}
+        return html(request, "laboratories.html", labs=labs)
+
+    @router.get("/laboratories/{lab_id}")
+    def laboratory(request: Request, lab_id: str):
+        session(request)
+        if lab_id not in store.labs:
+            raise HTTPException(404)
+        lab = store.lab(lab_id)
+        devices = decorate(all_devices(lab_id))
+        return html(request, "laboratory.html", lab=lab, devices=devices)
+
+    @router.get("/computers")
+    def computers(request: Request):
+        session(request)
+        query = request.query_params
+        devices = decorate(all_devices(query.get("laboratory_id")))
+        if query.get("name"):
+            term = query["name"].casefold()
+            devices = [row for row in devices if term in (str(row.get("display_name") or "") + " " + str(row.get("system_hostname") or "")).casefold()]
+        for field, key in (("operating_system", "operating_system"), ("status", "status")):
+            if query.get(field):
+                devices = [row for row in devices if row.get(key) == query[field]]
+        sort = query.get("sort", "name")
+        if sort not in {"name", "laboratory_id", "operating_system", "status", "last_startup", "last_shutdown"}:
+            sort = "name"
+        devices.sort(key=lambda row: (str(row.get(sort) or "").casefold(), row["device_id"]), reverse=query.get("order") == "desc")
+        page = paging(request, len(devices))
+        return html(request, "computers.html", devices=devices[page["offset"]:page["offset"] + page["limit"]], pagination=page, labs=[store.lab(lab) for lab in sorted(store.labs)], filters=dict(query))
+
+    @router.get("/computers/{lab_id}/{device_id}")
+    def computer(request: Request, lab_id: str, device_id: str):
+        session(request)
+        try:
+            device_id = str(UUID(device_id))
+        except ValueError:
+            raise HTTPException(404) from None
+        if lab_id not in store.devices or device_id not in store.devices[lab_id]:
+            raise HTTPException(404)
+        device = decorate([store.device(lab_id, device_id)])[0]
+        records = store.query_events(lab_id=lab_id, device_id=device_id)
+        return html(request, "computer.html", device=device, records=records[::-1], lab=store.lab(lab_id))
+
+    @router.get("/events")
+    def events(request: Request):
+        session(request)
+        filters = date_filters(request)
+        records = store.query_events(**filters)
+        page = paging(request, len(records), 50)
+        query = dict(request.query_params)
+        query.pop("page", None)
+        query.pop("sort", None)
+        export_query = urlencode(query)
+        return html(request, "events.html", records=records[page["offset"]:page["offset"] + page["limit"]], pagination=page, labs=[store.lab(lab) for lab in sorted(store.labs)], devices=all_devices(), filters=dict(request.query_params), export_query=export_query)
+
+    @router.get("/dashboard/export/{format}")
+    def export(request: Request, format: str):
+        session(request)
+        if format not in {"csv", "jsonl"}:
+            raise HTTPException(404)
+        records = store.query_events(**date_filters(request))
+        if format == "jsonl":
+            return Response("".join(json.dumps(item, separators=(",", ":")) + "\n" for item in records), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"})
+        stream = io.StringIO()
+        columns = ["schema_version", "event_id", "device_id", "laboratory_id", "system_hostname", "display_name", "operating_system", "power_session_id", "event_type", "event_timestamp", "timestamp_source", "metadata"]
+        writer = csv.DictWriter(stream, fieldnames=columns)
+        writer.writeheader()
+        for item in records:
+            writer.writerow({key: json.dumps(item[key]) if key == "metadata" and key in item else item.get(key, "") for key in columns})
+        return Response(stream.getvalue(), media_type="text/csv", headers={"Cache-Control": "no-store", "Content-Disposition": "attachment; filename=lab-monitor-events.csv"})
+
+    @router.get("/dashboard/refresh")
+    def refresh(request: Request):
+        session(request)
+        return JSONResponse({"summary": store.summary(), "laboratories": [store.lab(lab) for lab in sorted(store.labs)], "devices": [{"laboratory_id": row["laboratory_id"], "device_id": row["device_id"], "status": row["status"], "last_known_status": row.get("last_known_status"), "last_heartbeat_received_at": row.get("last_heartbeat_received_at")} for row in all_devices()], "refreshed_at": datetime.now(timezone.utc).isoformat()}, headers={"Cache-Control": "no-store"})
+
+    app.include_router(router)
+
+    @app.exception_handler(401)
+    async def browser_unauthorized(request: Request, exc: HTTPException):
+        if request.url.path.startswith("/api/"):
+            return JSONResponse({"detail": exc.detail}, status_code=401)
+        if request.url.path.startswith("/dashboard/"):
+            return JSONResponse({"detail": exc.detail}, status_code=401)
+        return RedirectResponse("/login", status_code=303)

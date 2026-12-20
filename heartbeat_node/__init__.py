@@ -1,0 +1,1 @@
+"""Single laboratory heartbeat node."""

@@ -1,0 +1,27 @@
+# Lab Monitor
+
+Lab Monitor is a planned file-based laboratory computer monitor. Each computer records power-session events in local JSONL, sends them to its laboratory heartbeat node when reachable, and sends periodic heartbeats for live availability. Laboratory nodes forward records and status to a central FastAPI dashboard.
+
+**Current status:** Phase 3 central server and multi-laboratory synchronization are implemented. The dashboard frontend remains Phase 4. See `PROJECT_CONTEXT.md` for the current gate.
+
+## Design documents
+
+- [Technical specification](docs/technical-spec.md)
+- [Event schema and HTTP contracts](docs/api-contracts.md)
+- [Platform power-event approach](docs/platform-power-events.md)
+- [Roadmap and test strategy](docs/roadmap-and-testing.md)
+- [Linux installation and manual validation](docs/linux-manual-testing.md)
+- [Heartbeat node operations and API](docs/node-operations.md)
+- [Central server operations and API](docs/central-operations.md)
+
+The agent requires Python 3.12+, `psutil`, `httpx`, and Linux `dbus-next` for logind shutdown notifications. The node and central server use FastAPI and Uvicorn. Persistent storage uses only JSON and JSONL. No Git repository or external deployment has been created.
+
+For isolated development: `uv sync --extra linux --extra node --extra central --extra test`, then `uv run lab-monitor --version` and `uv run pytest -q`. `lab-monitor --data-dir <path> config init --lab LAB-01 --node-url https://node.example --credential-file <path>` prepares a local identity. The node must provision that device ID, and the central server must provision that node ID before the full sync path is active.
+
+## Web dashboard (Phase 4)
+
+The central service serves an offline-capable Jinja2 dashboard at `/login` on its existing port. Use the central administrator credential file created during initialization. See [dashboard documentation](docs/dashboard.md) for routes, timezone settings, browser security, and local validation. No separate frontend service is required.
+
+## Phase 5 Windows preparation and diagnostics
+
+Windows adapter, native SCM service source, PyInstaller specifications, and Inno Setup source are prepared. Native Windows executable, installer, and power-event validation are still required. See [Windows installation](docs/windows-installation.md) and [manual validation](docs/windows-manual-validation.md). Linux and Windows administrative CLIs expose `test --json` for installation diagnostics; the laboratory node offers an authenticated, read-only per-device diagnostics endpoint. No synthetic event or heartbeat is created by a connection test.

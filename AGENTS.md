@@ -1,0 +1,17 @@
+# Lab Monitor agent guide
+
+Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before implementing a phase. Phase 5 portable implementation is complete; do not implement Phase 6 without explicit user approval. Native Windows build and power-event validation remain outstanding.
+
+## Invariants
+
+- Never initialize Git, create commits or remotes, or push.
+- Persist history in append-only JSONL and mutable state in JSON. No database, queue, or Git log transport.
+- The computer agent must work offline. Keep original events on the originating computer indefinitely unless an administrator explicitly removes them.
+- A missing heartbeat is not proof of shutdown. A service stop is not proof of machine shutdown.
+- No daily uptime, utilization, personal activity, screenshots, keystrokes, browser history, or app usage.
+- UTC on disk; local timezone only for display. Stable device and event IDs survive retries and renames.
+- Never claim Windows or macOS support is validated from Linux tests. No deployment without approval.
+
+## Work pattern
+
+Use type hints, small modules, standard library first, and meaningful pytest cases. Keep development and production configuration separate. Update `PROJECT_CONTEXT.md` with progress and evidence after each phase. At phase end report implementation, files, tests, limitations, decisions needing approval, and next steps. Preserve persistent data on updates and uninstall unless an administrator explicitly opts to remove it.

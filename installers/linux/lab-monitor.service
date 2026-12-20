@@ -1,0 +1,21 @@
+[Unit]
+Description=Lab Monitor computer agent
+After=systemd-logind.service
+Wants=systemd-logind.service
+
+[Service]
+Type=simple
+User=lab-monitor
+Group=lab-monitor
+ExecStart=/opt/lab-monitor/venv/bin/lab-monitor run
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=8s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lab-monitor
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

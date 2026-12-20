@@ -1,0 +1,143 @@
+"""Browser dashboard behavior against isolated central file repositories."""
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+
+from central_server.api import create_app
+from central_server.cli import add_lab, initialize
+from central_server.store import CentralStore
+from shared.events import new_event, utc_now
+
+
+@pytest.fixture
+def dashboard(tmp_path: Path):
+    directory = tmp_path / "central"
+    admin = tmp_path / "admin-token"
+    initialize(directory, admin)
+    add_lab(directory, "LAB-01", "Laboratory <One>", str(uuid4()), tmp_path / "node-token")
+    store = CentralStore(directory)
+    client = TestClient(create_app(directory, store=store))
+    return client, store, admin.read_text().strip(), (tmp_path / "node-token").read_text().strip()
+
+
+def login(client: TestClient, credential: str):
+    page = client.get('/login')
+    assert page.status_code == 200
+    from html.parser import HTMLParser
+    class Nonce(HTMLParser):
+        value = ''
+        def handle_starttag(self, tag, attrs):
+            fields = dict(attrs)
+            if tag == 'input' and fields.get('name') == 'nonce': self.value = fields['value']
+    nonce = Nonce(); nonce.feed(page.text)
+    return client.post('/login', data={'nonce': nonce.value, 'credential': credential}, follow_redirects=False)
+
+
+def event(store, *, device=None, name='lab-pc', kind='startup', stamp='2026-12-19T08:00:00Z', metadata=None):
+    item = new_event(device_id=device or str(uuid4()), laboratory_id='LAB-01', system_hostname=name,
+        display_name=name if name != 'lab-pc' else None, operating_system='linux', power_session_id='linux:boot-1',
+        event_type=kind, event_timestamp=stamp, timestamp_source={'startup':'os_boot_time','shutdown':'os_shutdown_notification','unexpected_shutdown':'recovery_observation'}[kind], metadata=metadata)
+    assert store.ingest_events('LAB-01', [item])['acknowledged_event_ids'] == [item['event_id']]
+    return item
+
+
+def snapshot(store, device_id, *, status='ONLINE', name='lab-pc'):
+    store.receive_part('LAB-01', {'snapshot_id':str(uuid4()), 'generated_at':utc_now(), 'part_count':1, 'part_index':0,
+        'devices':[{'device_id':device_id,'laboratory_id':'LAB-01','system_hostname':name,'display_name':None,
+        'operating_system':'linux','status':status,'power_session_id':'linux:boot-1',
+        'last_heartbeat_received_at':utc_now(), 'last_heartbeat_age_seconds':0}]})
+
+
+def test_login_protection_logout_and_api_compatibility(dashboard):
+    client, store, admin, node = dashboard
+    assert client.get('/', follow_redirects=False).status_code == 303
+    assert client.get('/dashboard/refresh').status_code == 401
+    assert client.get('/dashboard/export/csv').status_code == 401
+    assert login(client, node).status_code == 401
+    assert login(client, admin).status_code == 303
+    assert client.cookies.get('lab_monitor_session')
+    assert client.get('/').status_code == 200
+    assert client.get('/api/v1/summary').status_code == 401
+    assert client.get('/api/v1/summary', headers={'Authorization':'Bearer '+admin}).status_code == 200
+    assert client.post('/logout', data={'csrf':'wrong'}).status_code == 403
+    from html.parser import HTMLParser
+    class Csrf(HTMLParser):
+        value = ''
+        def handle_starttag(self, tag, attrs):
+            fields = dict(attrs)
+            if tag == 'input' and fields.get('name') == 'csrf': self.value = fields['value']
+    csrf = Csrf(); csrf.feed(client.get('/').text)
+    assert client.post('/logout', data={'csrf':csrf.value}, follow_redirects=False).status_code == 303
+    assert client.get('/dashboard/refresh').status_code == 401
+
+
+def test_session_expiry_and_throttle(dashboard):
+    client, store, admin, _ = dashboard
+    for _ in range(5): assert login(client, 'invalid').status_code == 401
+    assert login(client, admin).status_code == 401
+    auth = client.app.state.browser_auth
+    auth.attempts.clear()
+    assert login(client, admin).status_code == 303
+    token = client.cookies['lab_monitor_session']
+    auth.sessions[token].expires_at = auth.clock() - 1
+    assert client.get('/dashboard/refresh').status_code == 401
+
+
+def test_empty_pages_and_summary(dashboard):
+    client, store, admin, _ = dashboard
+    assert login(client, admin).status_code == 303
+    assert 'No power events' in client.get('/').text
+    assert 'No computers match' in client.get('/computers').text
+    assert 'No computers are registered' in client.get('/laboratories/LAB-01').text
+    assert client.get('/dashboard/refresh').json()['summary']['devices'] == 0
+    assert 'Laboratory &lt;One&gt;' in client.get('/laboratories').text
+
+
+def test_details_unknown_escaping_unexpected_and_exports(dashboard):
+    client, store, admin, _ = dashboard
+    device = str(uuid4())
+    event(store, device=device, name='<script>alert(1)</script>')
+    event(store, device=device, name='<script>alert(1)</script>', kind='unexpected_shutdown', stamp='2026-12-19T10:00:00Z', metadata={'last_known_active_at':'2026-12-19T09:00:00Z','exact_shutdown_at':None})
+    snapshot(store, device, name='<script>alert(1)</script>')
+    assert login(client, admin).status_code == 303
+    details = client.get(f'/computers/LAB-01/{device}').text
+    assert '&lt;script&gt;' in details and '<script>alert(1)</script>' not in details
+    assert 'Exact shutdown time: unknown' in details
+    assert '03:30:00 PM' in details and '02:30:00 PM' in details  # discovery and last active, Asia/Kolkata
+    assert client.get('/dashboard/refresh').json()['summary']['online'] == 1
+    store.node_seen_mono.clear()
+    details = client.get(f'/computers/LAB-01/{device}').text
+    assert 'Last known availability: ONLINE' in details
+    assert client.get('/dashboard/refresh').json()['summary']['unknown'] == 1
+    csv = client.get('/dashboard/export/csv').text
+    jsonl = client.get('/dashboard/export/jsonl').text
+    assert 'unexpected_shutdown' in csv and 'unexpected_shutdown' in jsonl
+
+
+def test_filters_local_date_and_pagination(dashboard):
+    client, store, admin, _ = dashboard
+    first = event(store, stamp='2026-12-18T20:00:00Z')  # Dec 19 local
+    event(store, stamp='2026-12-19T20:00:00Z')  # Dec 20 local
+    for n in range(51): event(store, name=f'pc-{n:02d}', stamp='2026-12-19T08:00:00Z')
+    assert login(client, admin).status_code == 303
+    response = client.get('/events?from_date=2026-12-19&to_date=2026-12-19&name=lab-pc')
+    assert response.status_code == 200 and '1</small>' in response.text
+    exported = client.get('/dashboard/export/jsonl?from_date=2026-12-19&to_date=2026-12-19&name=lab-pc').text
+    assert first['event_id'] in exported and exported.count('\n') == 1
+    page = client.get('/events?name=pc-&page=2')
+    assert 'page=1' in page.text and 'pc-50' in page.text
+    assert client.get('/events?from_date=bad').status_code == 400
+
+
+def test_computer_search_and_status_filter(dashboard):
+    client, store, admin, _ = dashboard
+    entry = event(store, name='Renamed & reviewed')
+    snapshot(store, entry['device_id'], status='SHUTDOWN', name='Renamed & reviewed')
+    assert login(client, admin).status_code == 303
+    assert 'Renamed &amp; reviewed' in client.get('/computers?name=reviewed&status=SHUTDOWN').text
+    assert 'No computers match' in client.get('/computers?status=ONLINE').text
+    assert 'LAB-01' in client.get('/laboratories/LAB-01').text

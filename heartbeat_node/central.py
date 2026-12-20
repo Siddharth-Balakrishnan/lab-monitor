@@ -1,0 +1,123 @@
+"""Independent node-to-central HTTP worker with durable acknowledgments."""
+
+from __future__ import annotations
+
+import json
+import logging
+import random
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable
+from uuid import uuid4
+
+import httpx
+
+from agent.storage.files import read_json
+from heartbeat_node.forwarding import ForwardingState
+from heartbeat_node.store import NodeStore
+from shared.events import utc_now
+
+
+class HTTPCentralForwarder:
+    def __init__(self, url: str, credential_file: Path, node_id: str, *, client: httpx.Client | None = None, timeout: float = 5.0):
+        self.url = url.rstrip("/")
+        self.credential_file = credential_file
+        self.node_id = node_id
+        self.client = client or httpx.Client()
+        self.owns_client = client is None
+        self.timeout = timeout
+
+    def close(self) -> None:
+        if self.owns_client:
+            self.client.close()
+
+    def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        token = self.credential_file.read_text(encoding="utf-8").strip()
+        if not token:
+            raise ValueError("empty central credential")
+        response = self.client.post(self.url + path, json=body, headers={"Authorization": f"Bearer {token}"}, timeout=self.timeout)
+        response.raise_for_status()
+        data = response.json()
+        if not isinstance(data, dict) or data.get("schema_version") != 1:
+            raise ValueError("invalid central response")
+        return data
+
+    def send_events(self, laboratory_id: str, events: list[dict[str, Any]]) -> list[str]:
+        response = self._post("/api/v1/nodes/events/batch", {"schema_version": 1, "laboratory_id": laboratory_id, "node_id": self.node_id, "events": events})
+        ids = response.get("acknowledged_event_ids")
+        if not isinstance(ids, list) or not all(isinstance(value, str) for value in ids):
+            raise ValueError("invalid central acknowledgment")
+        return ids
+
+    def send_snapshot(self, body: dict[str, Any]) -> None:
+        self._post("/api/v1/nodes/heartbeat", body)
+
+
+class NodeCentralWorker:
+    def __init__(self, store: NodeStore, forwarder: HTTPCentralForwarder, *, monotonic: Callable[[], float] = time.monotonic, jitter: Callable[[], float] = random.random):
+        self.store = store
+        self.forwarder = forwarder
+        self.state = ForwardingState(store.directory / "forwarding-state" / "state.json")
+        self.monotonic = monotonic
+        self.jitter = jitter
+        self.lock = threading.Lock()
+        self.next_status = 0.0
+        self.next_events = 0.0
+        self.status_delay = 2.0
+        self.events_delay = 2.0
+        self.status_interval = store.config.get("central_heartbeat_interval_seconds", 30)
+        self.events_interval = store.config.get("forward_interval_seconds", 60)
+        self.logger = logging.getLogger("lab_monitor.node.forwarding")
+
+    def _snapshot(self) -> list[dict[str, Any]]:
+        devices = self.store.all_devices()
+        pages = [devices[index:index + 50] for index in range(0, len(devices), 50)] or [[]]
+        snapshot_id = str(uuid4())
+        generated_at = utc_now()
+        return [{"schema_version": 1, "laboratory_id": self.store.lab_id, "node_id": self.store.config["node_id"], "snapshot_id": snapshot_id, "generated_at": generated_at, "software_version": "0.3.0", "part_index": index, "part_count": len(pages), "devices": page} for index, page in enumerate(pages)]
+
+    def _pending_batch(self) -> list[dict[str, Any]]:
+        pending = self.state.pending(self.store.all_events())
+        batch: list[dict[str, Any]] = []
+        size = 0
+        for event in pending:
+            amount = len(json.dumps(event, separators=(",", ":")).encode("utf-8"))
+            if batch and (len(batch) >= 100 or size + amount > 900_000):
+                break
+            batch.append(event)
+            size += amount
+        return batch
+
+    def tick(self) -> None:
+        if not self.lock.acquire(blocking=False):
+            return
+        try:
+            now = self.monotonic()
+            if now >= self.next_status:
+                try:
+                    for part in self._snapshot():
+                        self.forwarder.send_snapshot(part)
+                    self.state.mark_status_success()
+                    self.status_delay = 2.0
+                    self.next_status = now + self.status_interval
+                except Exception as exc:
+                    self.logger.warning("central status sync failed: %s", type(exc).__name__)
+                    self.next_status = now + self.status_delay * (1 + 0.2 * self.jitter())
+                    self.status_delay = min(60, self.status_delay * 2)
+            if now >= self.next_events:
+                try:
+                    batch = self._pending_batch()
+                    if batch:
+                        ids = self.forwarder.send_events(self.store.lab_id, batch)
+                        self.state.acknowledge(batch, ids)
+                        self.next_events = now if self._pending_batch() else now + self.events_interval
+                    else:
+                        self.next_events = now + self.events_interval
+                    self.events_delay = 2.0
+                except Exception as exc:
+                    self.logger.warning("central event sync failed: %s", type(exc).__name__)
+                    self.next_events = now + self.events_delay * (1 + 0.2 * self.jitter())
+                    self.events_delay = min(60, self.events_delay * 2)
+        finally:
+            self.lock.release()

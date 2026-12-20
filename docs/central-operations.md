@@ -1,0 +1,78 @@
+# Phase 3 central server and multi-laboratory synchronization
+
+The central server accepts laboratory-node traffic only. Computer agents still talk to their assigned laboratory node. No dashboard frontend or external deployment exists in Phase 3.
+
+## Native local setup
+
+Use Python 3.12+ and `uv sync --extra linux --extra node --extra central --extra test`. Keep data and token files in private directories. Example with two labs and four simulated computers:
+
+```sh
+uv run lab-monitor-central --data-dir ./central-data init --admin-token-file ./secrets/central-admin
+uv run lab-monitor-node --data-dir ./node-1 init --lab LAB-01 --admin-token-file ./secrets/node-1-admin
+uv run lab-monitor-node --data-dir ./node-2 init --lab LAB-02 --admin-token-file ./secrets/node-2-admin
+uv run lab-monitor-node --data-dir ./node-1 show
+uv run lab-monitor-node --data-dir ./node-2 show
+uv run lab-monitor-central --data-dir ./central-data add-lab --lab LAB-01 --name 'Laboratory 1' --node-id NODE_1_UUID --token-file ./secrets/node-1-central
+uv run lab-monitor-central --data-dir ./central-data add-lab --lab LAB-02 --name 'Laboratory 2' --node-id NODE_2_UUID --token-file ./secrets/node-2-central
+uv run lab-monitor-node --data-dir ./node-1 configure-central --url http://127.0.0.1:8100 --credential-file ./secrets/node-1-central
+uv run lab-monitor-node --data-dir ./node-2 configure-central --url http://127.0.0.1:8100 --credential-file ./secrets/node-2-central
+```
+
+Substitute the stable `node_id` printed by each node's `show` command. Provision each agent's device ID on its own lab node with `add-device --device-id ... --token-file ...`; point each agent at that node URL and its device token. Start the three services in separate terminals:
+
+```sh
+uv run lab-monitor-central --data-dir ./central-data serve --host 127.0.0.1 --port 8100
+uv run lab-monitor-node --data-dir ./node-1 serve --host 127.0.0.1 --port 8000
+uv run lab-monitor-node --data-dir ./node-2 serve --host 127.0.0.1 --port 8001
+```
+
+The central CLI also provides `--version`, `list-labs`, `list-devices`, and `status`. Stop a service before adding labs, devices, or changing its central configuration; each service holds an exclusive data-directory lock. The node sends a complete status snapshot every 30 seconds and retries historical forwarding every 60 seconds by default. These are configurable as `central_heartbeat_interval_seconds` and `forward_interval_seconds` in node `config.json` while stopped. Retry backoff starts at 2 seconds and caps at 60 seconds. A failed central request never delays agent-to-node durability acknowledgments.
+
+## Authentication and transport
+
+`central-data/credentials.json` stores SHA-256 hashes of randomly generated admin and per-node tokens; the plaintext token files are mode 0600 and held by the administrator/node. Each node token is bound to a laboratory and stable node UUID. The central API rejects another laboratory ID even if a valid node token is presented. Administrative GET endpoints use the separate central admin token. Bearer secrets never appear in responses, URLs, or application logs.
+
+Node-to-central production URLs require HTTPS with certificate verification. The node CLI permits loopback HTTP for local tests; `--allow-local-http` additionally allows the internal Compose service name `central` **only for local Compose testing**. Use a trusted TLS reverse proxy or equivalent for actual deployment. Bind service ports to loopback by default and protect token files and volumes. Do not use multi-worker Uvicorn with one data directory.
+
+## Central API
+
+All POST requests require `Content-Type: application/json`, schema version 1, and a node-scoped bearer token. Request size is limited to 1 MiB. Read requests require the central admin bearer token except `/health`.
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /health` | Public process liveness |
+| `POST /api/v1/nodes/events/batch` | Up to 100 historical events; durable per-ID acknowledgment |
+| `POST /api/v1/nodes/heartbeat` | One part of a bounded, paginated live status snapshot |
+| `GET /api/v1/laboratories`, `/{lab_id}`, `/{lab_id}/devices` | Lab and device summaries |
+| `GET /api/v1/devices`, `/{device_id}`, `/{device_id}/events` | Device metadata and history |
+| `GET /api/v1/events` | Filtered, paginated history |
+| `GET /api/v1/summary` | Lab/node/device status counts |
+| `GET /api/v1/export/jsonl`, `/api/v1/export/csv` | Filtered historical exports |
+
+The Phase 0 paths `/api/v1/node/events` and `/api/v1/node/status` remain accepted aliases. Event batch body:
+
+```json
+{"schema_version":1,"laboratory_id":"LAB-01","node_id":"NODE_UUID","events":[{"schema_version":1,"event_id":"EVENT_UUID","device_id":"DEVICE_UUID","laboratory_id":"LAB-01","system_hostname":"labpc-01","operating_system":"linux","power_session_id":"linux:BOOT_ID","event_type":"startup","event_timestamp":"2026-12-19T08:00:00Z","timestamp_source":"os_boot_time"}]}
+```
+
+The response contains `schema_version`, `acknowledged_event_ids`, and `rejected` entries. Acknowledgment follows durable append and `fsync`. Repeating an identical ID is acknowledged again; conflicting payloads are rejected. An HTTP timeout may mean the acknowledgment was lost, so nodes retransmit. `400` means invalid envelope, snapshot, or batch count; `401` invalid scope/credential; `413` oversized request; `415` wrong content type; `503` unavailable durable storage. Per-event validation failures appear in `rejected`, without acknowledging those IDs.
+
+A node snapshot contains `laboratory_id`, `node_id`, `snapshot_id`, UTC `generated_at`, `software_version`, zero-based `part_index`, `part_count`, and up to 50 device objects. Each device includes ID, laboratory ID, hostname/display name, OS, current node status, power session ID, last node-received heartbeat UTC, and monotonic heartbeat age in seconds. The central server commits live device metadata only after all parts arrive. Snapshot generation time must be recent; older snapshots are rejected. A maximum of 100 parts (5000 devices) is supported per snapshot in this version.
+
+Historical query parameters: `laboratory_id`, `device_id`, `name` (hostname or display name), `operating_system`, `event_type`, `from` (inclusive UTC), `to` (exclusive UTC), `power_session_id`, `offset`, and `limit` (1–1000; default 100). Results are sorted by parsed UTC event time, lab ID, device ID, then event ID. The query response has `items`, `total`, `offset`, and `limit`; exports use the same filters. Summary keys are `laboratories`, `nodes_online`, `nodes_unreachable`, `devices`, `online`, `shutdown`, `unreachable`, `unknown`, and `never_seen`. No uptime or utilization values are calculated.
+
+## Files and availability
+
+`central-data/config.json` sets node expiry (90 seconds by default). `credentials.json` stores token hashes. Each laboratory has `laboratories/LAB-01/laboratory.json` and `devices/<device-uuid>/device.json` plus `events/YYYY-MM.jsonl`. Month selection uses the **original event timestamp**, never receipt time. `logs/central.log` contains structured diagnostics. JSONL files are append-only; atomic JSON state is derived metadata. On startup, the server rebuilds event dedup indexes and archives incomplete trailing fragments without discarding prior complete records.
+
+Node liveness is measured from server-side receipt with a monotonic clock. When a node expires, all its devices become `UNKNOWN`; their separate `last_known_status` remains visible. After a central restart, stored timestamps do not restore live availability. A new complete, fresh node snapshot is required. `ONLINE` also expires based on the device's age at snapshot generation plus elapsed time since generation. Historical event batches never change live status. Missing heartbeats never create shutdown events.
+
+## Docker Compose and CAI server preparation
+
+`infrastructure/compose.yaml` defines a central service and one lab node with separate named persistent volumes and health checks. `compose.multi-lab.yaml` adds a second independent node volume/port for local integration. Copy `central.env.example` to `infrastructure/.env` for loopback bindings, build images with `docker compose -f infrastructure/compose.yaml build`, and provision each volume using `docker compose run --rm` with the corresponding CLI before starting services. For local Compose testing, configure each node's central URL as `http://central:8100` using `--allow-local-http`. Keep generated plaintext token files in restricted storage and remove extra copies from shared volumes after provisioning.
+
+For a later CAI server deployment, allocate persistent filesystem or Docker volumes separately for each node and central repository; back them up together with credential hashes and keep original agent histories on the computers. Place the central and node APIs behind authenticated TLS, configure DNS and firewall rules through the server administrator, choose one Uvicorn worker per data directory, verify restore and volume lifecycle, and validate native Linux shutdown behavior first. **No CAI deployment, public endpoint, DNS change, or firewall change was performed in Phase 3.**
+
+## Phase 4 dashboard
+
+The central service now serves the dashboard at `/login` on its existing port. Read `docs/dashboard.md` for session security, routes, local timezone filtering, exports, and browser validation. The Docker image includes templates, CSS, and JavaScript in the installed wheel. Production HTTPS should set `dashboard_secure_cookies: true` in `central-data/config.json`. The bearer-authenticated administrative API remains available unchanged.

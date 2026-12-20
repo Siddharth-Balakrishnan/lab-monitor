@@ -1,0 +1,32 @@
+# Phase 4 dashboard
+
+The dashboard runs inside the central FastAPI process on the same host and port as the existing API. Open `/login` and paste the central administrator credential from the restricted file created by `lab-monitor-central init`. A node credential cannot sign in. The UI has no external assets or frontend build step.
+
+## Pages and data
+
+`/` shows the existing central summary counts, laboratory node state, and recent power events. `/laboratories` and `/laboratories/{lab_id}` show node availability and computers. `/computers` searches, sorts, and paginates machines; `/computers/{lab_id}/{device_id}` shows identity, current and last-known availability, and the power event timeline. `/events` filters by laboratory, computer, name, OS, event type, and local calendar range, with 50-event pages. CSV and JSONL downloads at `/dashboard/export/csv` and `/dashboard/export/jsonl` apply those filters. Original UTC event records are not changed.
+
+Event and API timestamps remain UTC. The presentation timezone is `dashboard_timezone` in central `config.json`, default `Asia/Kolkata`. Date filters convert the selected local start to inclusive UTC and the day after the selected local end to exclusive UTC. `unexpected_shutdown` shows discovery time, last known active time, and an unknown exact shutdown time. A normal shutdown is labeled as an OS notification rather than physical power-off.
+
+The browser polls `/dashboard/refresh` every 15 seconds and on manual request. It updates status badges, lab counts, and summary totals without reloading the page; no requests overlap. On failure, the last loaded data remains visible with a connection warning. Page filters and sort are retained. Historical event results and inventory membership are refreshed on page navigation or filter submission; polling updates displayed statuses and counts.
+
+## Browser security
+
+The existing central administrator token is checked server-side at login. JavaScript receives no bearer credential. An opaque HttpOnly, SameSite Strict cookie identifies a server-side in-memory session that expires after one hour. Logout invalidates it. A nonce cookie protects the login form; a session CSRF value protects logout. Five failed login attempts from an address within five minutes are throttled. In-memory sessions end on central restart. The read API retains its bearer authentication and does not accept the browser cookie.
+
+Set `dashboard_secure_cookies` to `true` in central `config.json` when serving behind production HTTPS; stop the central process before editing the file. Use a trusted TLS reverse proxy and preserve the required production HTTPS transport. Local loopback HTTP testing may leave this setting false. Keep admin and node tokens in restricted files. `/assets` is public because it contains only CSS and JavaScript; all data pages, refresh, and browser exports require a session.
+
+## Run and validate locally
+
+```sh
+uv sync --extra central --extra test
+uv run lab-monitor-central --data-dir ./central-data serve --host 127.0.0.1 --port 8100
+# Browse http://127.0.0.1:8100/login
+uv run --extra central --extra test pytest -q
+uv build
+docker build -f infrastructure/central.Dockerfile -t lab-monitor-central:phase4 .
+```
+
+The [desktop screenshot](dashboard-desktop.png) and [mobile screenshot](dashboard-mobile.png) use temporary sample records under `/tmp`, separate from production data. Chrome headless was exercised at 1440 px and 390 px, including sign-in, navigation, theme switching, refresh failure, and mobile overflow. Other browser engines and physical devices remain untested.
+
+Native Linux shutdown behavior and systemd upgrade testing remain outstanding. A canceled `PrepareForShutdown(true)` notification may leave an incorrect append-only shutdown record; the correction strategy in `platform-power-events.md` has not been implemented. No production deployment occurred.
