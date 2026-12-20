@@ -1,0 +1,5 @@
+# Ed25519 release signing
+
+Private keys are never committed, included in CI, embedded in packages, or hosted on the public download server. A release operator signs `stable.json` and each version's `manifest.json` with OpenSSL Ed25519. The bootstrap verifies both signatures with its pinned public key, then verifies the selected archive's length and SHA-256 from the signed manifest. The local verifier uses the same public key and checks. Tests generate disposable keys under temporary directories. Those keys do not represent production trust.
+
+Provision production key material through an approved offline process, record its fingerprint, and use `scripts/prepare_bootstrap.py` to pin only the public key. For rotation, publish a new bootstrap that trusts both old and new keys, sign transition manifests under both keys during a defined overlap, and remove the old key only after old clients have migrated. A compromised signing key requires revoking distribution, publishing a new bootstrap through a separately trusted channel, and treating existing cached artifacts as untrusted. Merely changing a checksum beside an archive cannot establish authenticity.

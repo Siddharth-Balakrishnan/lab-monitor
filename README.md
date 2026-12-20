@@ -25,3 +25,7 @@ The central service serves an offline-capable Jinja2 dashboard at `/login` on it
 ## Phase 5 Windows preparation and diagnostics
 
 Windows adapter, native SCM service source, PyInstaller specifications, and Inno Setup source are prepared. Native Windows executable, installer, and power-event validation are still required. See [Windows installation](docs/windows-installation.md) and [manual validation](docs/windows-manual-validation.md). Linux and Windows administrative CLIs expose `test --json` for installation diagnostics; the laboratory node offers an authenticated, read-only per-device diagnostics endpoint. No synthetic event or heartbeat is created by a connection test.
+
+## Phase 5B signed distribution and interactive installer
+
+The Linux offline bundle and signed bootstrap are prepared for an approved release. The eventual command is `curl -fsSL https://lab.cai-server.site/install.sh | sh`; the source template intentionally fails closed until a production verification key is pinned. See [Linux installation](docs/linux-installation.md), [bootstrap](docs/bootstrap-installation.md), [offline USB](docs/offline-usb-installation.md), [release packaging](docs/release-packaging.md), and [release signing](docs/release-signing.md). Windows native builds and real Linux service installation remain validation gates. No CAI deployment was performed.

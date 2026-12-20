@@ -1,0 +1,21 @@
+name: linux-package
+on: [workflow_dispatch, pull_request]
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --python 3.12 --extra installer --extra test pytest -q tests/test_phase5b.py
+      - name: Build and verify with temporary CI key
+        run: |
+          openssl genpkey -algorithm Ed25519 -out "$RUNNER_TEMP/dev.key"
+          openssl pkey -in "$RUNNER_TEMP/dev.key" -pubout -out "$RUNNER_TEMP/dev.pub"
+          python3 scripts/build_linux_release.py --version 0.5.1 --base-url http://127.0.0.1:9898 --signing-key "$RUNNER_TEMP/dev.key" --output "$RUNNER_TEMP/releases"
+          python3 scripts/verify_release.py --directory "$RUNNER_TEMP/releases/0.5.1" --trusted-key "$RUNNER_TEMP/dev.pub"
+          mkdir "$RUNNER_TEMP/extract"
+          tar -xzf "$RUNNER_TEMP/releases/0.5.1/lab-monitor-0.5.1-linux-x64.tar.gz" -C "$RUNNER_TEMP/extract"
+          uv venv --python 3.12 --seed "$RUNNER_TEMP/offline-venv"
+          "$RUNNER_TEMP/offline-venv/bin/pip" install --no-index --find-links "$RUNNER_TEMP/extract/lab-monitor-0.5.1/wheelhouse" 'lab-monitor[linux,installer]==0.5.1'

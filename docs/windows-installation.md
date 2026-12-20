@@ -11,7 +11,7 @@ powershell -ExecutionPolicy Bypass -File installers\windows\build.ps1
 ISCC.exe installers\windows\LabMonitor.iss
 ```
 
-`build.ps1` builds two onedir PyInstaller distributions: a console CLI and a no-console SCM service. The split keeps normal service operation free of a console while allowing command-line administration. Inno Setup should produce `LabMonitorSetup-x64.exe`. Build and inspect the EXE on Windows; Linux compilation does not verify it. Pin/package versions for a release once the first native build succeeds.
+Phase 5B reserves `LabMonitorSetup-VERSION-x64.exe` and the public `/download/windows` route, which remains unavailable until a native Windows build and validation are approved. `build.ps1` builds two onedir PyInstaller distributions: a console CLI and a no-console SCM service. The split keeps normal service operation free of a console while allowing command-line administration. Inno Setup should produce `LabMonitorSetup-x64.exe`. Build and inspect the EXE on Windows; Linux compilation does not verify it. Pin/package versions for a release once the first native build succeeds.
 
 ## Enrollment and install
 

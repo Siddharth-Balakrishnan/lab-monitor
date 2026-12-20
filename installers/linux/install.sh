@@ -30,20 +30,29 @@ if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))'; then
   exit 2
 fi
 
+echo "STEP:Stopping existing service if needed"
 if systemctl is-active --quiet lab-monitor.service; then
   systemctl stop lab-monitor.service
 fi
+echo "STEP:Creating persistent directories and ownership"
 id lab-monitor &>/dev/null || useradd --system --home-dir /var/lib/lab-monitor --shell /usr/sbin/nologin lab-monitor
 install -d -m 0700 -o lab-monitor -g lab-monitor /var/lib/lab-monitor
 install -d -m 0755 /opt/lab-monitor
 if [[ $(realpath -- "$CREDENTIAL_SOURCE") != /var/lib/lab-monitor/credential ]]; then
   install -m 0600 -o lab-monitor -g lab-monitor "$CREDENTIAL_SOURCE" /var/lib/lab-monitor/credential
 fi
+echo "STEP:Installing application files"
 python3 -m venv /opt/lab-monitor/venv
-/opt/lab-monitor/venv/bin/pip install --upgrade "$SOURCE_DIR[linux]"
+echo "STEP:Installing dependencies from local wheelhouse"
+if [[ -n ${LAB_MONITOR_WHEELHOUSE:-} ]]; then
+  /opt/lab-monitor/venv/bin/pip install --no-index --find-links "$LAB_MONITOR_WHEELHOUSE" "${LAB_MONITOR_PACKAGE_WHEEL:-lab-monitor[linux]}"
+else
+  /opt/lab-monitor/venv/bin/pip install --upgrade "$SOURCE_DIR[linux]"
+fi
 
 INIT_ARGS=(--data-dir /var/lib/lab-monitor config init --lab "$LAB_ID" --node-url "$NODE_URL" --credential-file /var/lib/lab-monitor/credential)
 if [[ -n $DISPLAY_NAME ]]; then INIT_ARGS+=(--name "$DISPLAY_NAME"); fi
+echo "STEP:Saving machine configuration"
 runuser -u lab-monitor -- /opt/lab-monitor/venv/bin/lab-monitor "${INIT_ARGS[@]}"
 if [[ $UNATTENDED == false ]]; then
   read -r -p "Test node connection now? [Y/n] " TEST_REPLY
@@ -53,9 +62,11 @@ if [[ $UNATTENDED == false ]]; then
 else
   runuser -u lab-monitor -- /opt/lab-monitor/venv/bin/lab-monitor --data-dir /var/lib/lab-monitor test --json || echo "Connection test reported failures; installation continues for offline operation."
 fi
+echo "STEP:Registering systemd service"
 install -m 0644 "$SCRIPT_DIR/lab-monitor.service" /etc/systemd/system/lab-monitor.service
 systemctl daemon-reload
 systemctl enable lab-monitor.service
+echo "STEP:Starting systemd service"
 systemctl restart lab-monitor.service
 systemctl is-active --quiet lab-monitor.service && echo "Service running" || echo "WARNING: service is not running"
 for attempt in 1 2 3; do
