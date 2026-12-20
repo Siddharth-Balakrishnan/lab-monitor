@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import platform
 import socket
 import tempfile
 from pathlib import Path
@@ -11,13 +12,19 @@ from pathlib import Path
 from agent.core.config import load_config
 from agent.diagnostics import diagnose
 from installer import ui
-from installer.core import DATA, compatibility, connection_checks, install, make_plan, uninstall
+from installer.core import compatibility, connection_checks, install, make_plan, uninstall, paths
 
 
 def workflow(bundle: Path, *, unattended: bool = False, dry_run: bool = False) -> int:
+    DATA = paths()[0]
     out=ui.console()
     ui.header(out,bundle,plain=not out.is_terminal)
-    out.print('Release version: ' + json.loads((bundle / 'release-info.json').read_text())['version'])
+    info = json.loads((bundle / 'release-info.json').read_text())
+    expected = 'macos-intel' if platform.system() == 'Darwin' else 'linux-x64'
+    if info.get('platform') != expected:
+        out.print('Bundle platform does not match this computer')
+        return 2
+    out.print('Release version: ' + info['version'])
     checks=compatibility()
     ui.checks(out,checks)
     if any(item.status=='FAIL' for item in checks): return 2
@@ -63,7 +70,7 @@ def workflow(bundle: Path, *, unattended: bool = False, dry_run: bool = False) -
             url=ui.ask_text('Heartbeat node HTTPS URL (Back: enter :back)',current.heartbeat_node_url if current else 'https://')
             if url is None or url==':back': continue
             try:
-                placeholder=Path(current.credential_file) if current else Path('/dev/null')
+                placeholder=Path(current.credential_file) if current else DATA / 'credential'
                 plan=make_plan(bundle,lab=lab,url=url,credential=placeholder,name=name,device_id=identity)
                 identity=plan.device_id
             except (ValueError,OSError) as exc:
@@ -105,7 +112,7 @@ def demo(bundle: Path, screen: str) -> int:
     elif screen=='config': out.print('Computer display name: lab-pc-01\nLaboratory ID: LAB-01\nHeartbeat node URL: https://node.example.invalid')
     elif screen=='enrollment': out.print('Device UUID: 00000000-0000-4000-8000-000000000001\nProvision this UUID on the laboratory node.\nCredential file: [hidden]')
     elif screen=='diagnostics': ui.checks(out,[Check('configuration','PASS','Valid'),Check('dns','WARNING','Node unreachable in this demonstration'),Check('device_auth','SKIPPED','No credential used')])
-    elif screen=='progress': out.print('Installing application files\nCreating persistent directories\nRegistering systemd service\nStarting service\nAll stages shown are a preview; nothing was installed.')
+    elif screen=='progress': out.print('Installing application files\nCreating persistent directories\nRegistering native service\nStarting service\nAll stages shown are a preview; nothing was installed.')
     elif screen=='summary': out.print('Installation summary preview\nService status: not verified\nGenuine heartbeat: not verified')
     return 0
 

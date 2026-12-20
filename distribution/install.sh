@@ -4,17 +4,20 @@ set -eu
 BASE=${LAB_MONITOR_BASE_URL:-https://lab.cai-server.site}
 KEY=${LAB_MONITOR_TRUSTED_KEY_FILE:-}
 case "$(uname -s):$(uname -m)" in
-  Linux:x86_64|Linux:amd64) ;;
-  Darwin:*) echo 'macOS installer is not yet supported (Phase 6).' >&2; exit 2 ;;
+  Linux:x86_64|Linux:amd64) PLATFORM=linux; SUFFIX=linux-x64 ;;
+  Darwin:x86_64) PLATFORM=macos; SUFFIX=macos-intel ;;
   *) echo 'Unsupported operating system or CPU architecture.' >&2; exit 2 ;;
 esac
 command -v curl >/dev/null 2>&1 || { echo 'curl is required' >&2; exit 2; }
 command -v openssl >/dev/null 2>&1 || { echo 'OpenSSL is required' >&2; exit 2; }
+if [ "$PLATFORM" = macos ]; then
+  openssl version | grep '^OpenSSL 3\.' >/dev/null 2>&1 || { echo 'Intel macOS bootstrap requires trusted OpenSSL 3 with Ed25519 support; Apple system LibreSSL is insufficient.' >&2; exit 2; }
+fi
 PYTHON=${LAB_MONITOR_PYTHON:-python3.12}
 command -v "$PYTHON" >/dev/null 2>&1 || { echo 'Python 3.12 is required before installation.' >&2; exit 2; }
-"$PYTHON" -c 'import sys; sys.exit(sys.version_info[:2] != (3,12))' || { echo 'The Linux bundle requires Python 3.12.' >&2; exit 2; }
+"$PYTHON" -c 'import sys; sys.exit(sys.version_info[:2] != (3,12))' || { echo 'The bundle requires Python 3.12.' >&2; exit 2; }
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/lab-monitor-bootstrap.XXXXXXXX")
-trap 'rm -rf -- "$TMP"' EXIT HUP INT TERM
+trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 if [ -z "$KEY" ]; then
   cat > "$TMP/trusted-public.pem" <<'PINNED_KEY'
 __TRUSTED_RELEASE_PUBLIC_KEY__
@@ -34,15 +37,16 @@ SIGNATURE_URL=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1])
 fetch "$MANIFEST_URL" "$TMP/manifest.json"
 fetch "$SIGNATURE_URL" "$TMP/release-signature"
 verify "$TMP/manifest.json" "$TMP/release-signature"
-"$PYTHON" - "$TMP/manifest.json" "$TMP/artifact-info" <<'PY'
+"$PYTHON" - "$TMP/manifest.json" "$TMP/artifact-info" "$PLATFORM" "$SUFFIX" <<'PY'
 import json, sys
 from urllib.parse import urlparse
 m=json.load(open(sys.argv[1]))
 assert m.get('schema_version') == 1
-matches=[a for a in m['artifacts'] if a['os']=='linux' and a['architecture']=='x86_64']
-assert len(matches)==1
+matches=[a for a in m['artifacts'] if a['os']==sys.argv[3] and a['architecture']=='x86_64']
+if len(matches)!=1:
+ raise SystemExit('No approved release artifact for this platform')
 item=matches[0]
-assert item['name'].startswith('lab-monitor-') and item['name'].endswith('-linux-x64.tar.gz')
+assert item['name'].startswith('lab-monitor-') and item['name'].endswith('-'+sys.argv[4]+'.tar.gz')
 parsed=urlparse(item['url'])
 assert parsed.scheme=='https' or (parsed.scheme=='http' and parsed.hostname in ('127.0.0.1','localhost','::1'))
 open(sys.argv[2],'w').write('\n'.join((item['url'],item['name'],item['sha256'],str(item['size']))))

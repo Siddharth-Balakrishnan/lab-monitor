@@ -25,7 +25,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def test_compatibility_and_identity_before_enrollment(tmp_path: Path):
     bundle=tmp_path/'bundle'; bundle.mkdir(); (bundle/'release-info.json').write_text('{"version":"0.5.1"}')
-    assert compatibility(system='Darwin',machine='x86_64',python_version=(3,12),service_manager=True)[0].status=='FAIL'
+    assert compatibility(system='Darwin',machine='x86_64',python_version=(3,12),service_manager=True)[0].status=='PASS'
     assert compatibility(system='Linux',machine='aarch64',python_version=(3,12),service_manager=True)[1].status=='FAIL'
     credential=tmp_path/'credential'
     plan=make_plan(bundle,lab='LAB-01',url='https://node.example.invalid',credential=credential,directory=tmp_path/'data')
@@ -118,7 +118,7 @@ def test_signed_curl_to_sh_bootstrap_fixture(tmp_path: Path):
 
 def test_unattended_offline_dry_run_and_redaction(tmp_path: Path, monkeypatch, capsys):
     from installer.cli import workflow
-    bundle=tmp_path/'bundle'; bundle.mkdir(); (bundle/'release-info.json').write_text('{"version":"0.5.1"}')
+    bundle=tmp_path/'bundle'; bundle.mkdir(); (bundle/'release-info.json').write_text('{"version":"0.5.1","platform":"linux-x64"}')
     credential=tmp_path/'credential'; credential.write_text('super-secret-device-value')
     monkeypatch.setenv('LAB_MONITOR_ACCEPT','1')
     monkeypatch.setenv('LAB_MONITOR_LAB_ID','LAB-01')

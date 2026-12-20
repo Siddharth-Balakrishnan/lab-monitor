@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import socket
 import ssl
 import subprocess
@@ -34,10 +35,10 @@ class Check:
 
 
 def service_status() -> bool | None:
-    command = ["sc.exe", "query", "LabMonitorAgent"] if os.name == "nt" else ["systemctl", "is-active", "lab-monitor.service"]
+    command = ["sc.exe", "query", "LabMonitorAgent"] if os.name == "nt" else ["launchctl", "print", "system/edu.rit.labmonitor.agent"] if sys.platform == "darwin" else ["systemctl", "is-active", "lab-monitor.service"]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=3, check=False)
-        return ("RUNNING" in result.stdout) if os.name == "nt" else result.returncode == 0
+        return ("RUNNING" in result.stdout) if os.name == "nt" else (result.returncode == 0 and "state = running" in result.stdout) if sys.platform == "darwin" else result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return None
 

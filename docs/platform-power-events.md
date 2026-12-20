@@ -1,6 +1,6 @@
 # Platform power-session and shutdown design
 
-The Phase 1 Linux adapter and logind watcher are implemented and covered by simulated tests. Genuine reboot/poweroff delivery has not yet been validated on a Linux VM or target machine. Windows and macOS adapters remain unimplemented.
+The Linux and Windows adapters retain their prior validation status. The Phase 6 Intel macOS adapter and LaunchDaemon are implemented but have only portable simulated tests; native validation is outstanding.
 
 | Platform | Boot identity candidate | Genuine shutdown notification | Normal service stop handling | Gate |
 | --- | --- | --- | --- | --- |
@@ -28,7 +28,9 @@ Sources: [Microsoft service controls](https://learn.microsoft.com/en-us/windows/
 
 ## macOS Intel
 
-Use a system LaunchDaemon for automatic background start independent of login. A LaunchDaemon's SIGTERM can mean update/stop or machine shutdown, so it cannot by itself prove a shutdown. Apple's `kIOMessageSystemWillPowerOff` is **not delivered to user-space notification clients**, and `NSWorkspace.willPowerOffNotification` is a workspace notification associated with a logged-in graphical session, not an established system LaunchDaemon hook. The Phase 6 prototype must find and validate a native system-context signal or helper that reliably distinguishes shutdown from service stop on supported Intel macOS versions. If none is available, report confirmed-shutdown capture as a product limitation rather than recording false shutdowns; recovery still records unexpected session endings with unknown exact time. This is a feasibility gate, not a claim of completed macOS support.
+The LaunchDaemon uses `kern.bootsessionuuid` and the OS boot timestamp to identify starts. It ignores SIGTERM as a power event. Apple's [`kIOMessageSystemWillPowerOff`](https://developer.apple.com/documentation/iokit/kiomessagesystemwillpoweroff) is not delivered to user-space clients. [`IORegisterForSystemPower`](https://developer.apple.com/documentation/iokit/1557114-ioregisterforsystempower) concerns sleep and wake; [`NSWorkspace.willPowerOffNotification`](https://developer.apple.com/documentation/AppKit/NSWorkspace/willPowerOffNotification) belongs to a graphical workspace and may include logout. A system LaunchDaemon stop is therefore insufficient evidence of a real shutdown or restart.
+
+No authoritative retrospective shutdown record has yet been validated across Intel macOS shutdown, restart, crash, and log rotation. A new boot records a startup and retains the previous last-known-active checkpoint. It does not emit `shutdown` or `unexpected_shutdown` for the old session without evidence, since a normal shutdown could otherwise be mislabeled. The exact end time remains unknown. This is a **release-blocking limitation** for confirmed shutdown support, and differs from Linux/Windows unexpected recovery; no event schema was changed. Native power-event investigation and validation remain required.
 
 Sources: [Apple LaunchDaemon context](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/DesigningDaemons.html), [IOKit notification restriction](https://developer.apple.com/documentation/iokit/kiomessagesystemwillpoweroff), [NSWorkspace notification](https://developer.apple.com/documentation/AppKit/NSWorkspace/willPowerOffNotification).
 
@@ -38,4 +40,4 @@ The Windows adapter now derives a kernel boot epoch with `psutil.boot_time()` an
 
 The pywin32 service accepts `SERVICE_CONTROL_PRESHUTDOWN` and persists before bounded network sync. `SERVICE_CONTROL_STOP` only stops the service. Windows preshutdown cancellation remains ambiguous and no correction record is implemented; inspect native evidence before claiming reliable normal-shutdown history. Microsoft documents that preshutdown handling delays shutdown until the service finishes or times out: [service controls](https://learn.microsoft.com/en-us/windows/win32/services/service-control-handler-function). Microsoft also documents Fast Startup as a form of shutdown that saves the kernel session: [system power states](https://learn.microsoft.com/en-us/windows/win32/power/system-power-states). The separate local `windows-power-state.json` is mutable session metadata, while historical power events remain in append-only `events.jsonl`.
 
-The shared diagnostics interface applies to Linux and Windows; future macOS LaunchDaemon installation must provide the same pre-install connection test, post-install service status, real heartbeat acknowledgment check, and JSON diagnostic results. macOS implementation remains Phase 6.
+The shared diagnostics interface now selects launchctl on macOS for service status. The installer reuses pre-install connection checks, post-install service status, genuine heartbeat acknowledgment checks, and JSON diagnostic results. Native macOS validation remains open.

@@ -28,4 +28,6 @@ Windows adapter, native SCM service source, PyInstaller specifications, and Inno
 
 ## Phase 5B signed distribution and interactive installer
 
+Phase 6 prepares an Intel macOS LaunchDaemon agent and offline installer; native power-event, installer, and release validation remain open. See [macOS installation preparation](docs/macos-installation.md).
+
 The Linux offline bundle and signed bootstrap are prepared for an approved release. The eventual command is `curl -fsSL https://lab.cai-server.site/install.sh | sh`; the source template intentionally fails closed until a production verification key is pinned. See [Linux installation](docs/linux-installation.md), [bootstrap](docs/bootstrap-installation.md), [offline USB](docs/offline-usb-installation.md), [release packaging](docs/release-packaging.md), and [release signing](docs/release-signing.md). Windows native builds and real Linux service installation remain validation gates. No CAI deployment was performed.

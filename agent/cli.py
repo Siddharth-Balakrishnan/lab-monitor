@@ -23,7 +23,8 @@ from agent.sync.state import SyncState
 
 
 def data_dir() -> Path:
-    return Path(os.environ.get("LAB_MONITOR_DATA_DIR", str(Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "LabMonitor") if os.name == "nt" else "/var/lib/lab-monitor"))
+    default = str(Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "LabMonitor") if os.name == "nt" else "/Library/Application Support/LabMonitor" if sys.platform == "darwin" else "/var/lib/lab-monitor"
+    return Path(os.environ.get("LAB_MONITOR_DATA_DIR", default))
 
 
 def parser() -> argparse.ArgumentParser:
@@ -74,7 +75,11 @@ def _events(directory: Path) -> list[dict[str, object]]:
 def execute(args: argparse.Namespace) -> int:
     directory: Path = args.data_dir
     if args.command == "run":
-        run_service(directory)
+        if sys.platform == "darwin":
+            from agent.platforms.macos.runtime import main as run_macos
+            run_macos(directory)
+        else:
+            run_service(directory)
         return 0
     if args.command == "config" and args.config_command == "init":
         ensure_directory(directory)
@@ -122,7 +127,12 @@ def execute(args: argparse.Namespace) -> int:
     elif args.command == "status":
         events = _events(directory)
         state = SyncState(directory / "sync-state.json")
-        print(json.dumps({"device_id": config.device_id, "laboratory_id": config.laboratory_id, "power_session_id": (WindowsPowerSession(directory).boot_id() if os.name == "nt" else LinuxPowerSession().boot_id()), "events": len(events), "pending_events": len(state.pending(events)), "last_successful_sync_at": state.read()["last_successful_sync_at"]}, indent=2))
+        if os.name == "nt": power_id = WindowsPowerSession(directory).boot_id()
+        elif sys.platform == "darwin":
+            from agent.platforms.macos.boot import MacOSPowerSession
+            power_id = MacOSPowerSession().boot_id()
+        else: power_id = LinuxPowerSession().boot_id()
+        print(json.dumps({"device_id": config.device_id, "laboratory_id": config.laboratory_id, "power_session_id": power_id, "events": len(events), "pending_events": len(state.pending(events)), "last_successful_sync_at": state.read()["last_successful_sync_at"]}, indent=2))
     elif args.command == "events" and args.events_command == "list":
         for event in _events(directory):
             print(json.dumps(event, separators=(",", ":")))

@@ -16,6 +16,12 @@ from agent.diagnostics import Check, diagnose
 
 DATA = Path('/var/lib/lab-monitor')
 APP = Path('/opt/lab-monitor')
+MAC_DATA = Path('/Library/Application Support/LabMonitor')
+MAC_APP = Path('/Library/LabMonitor')
+
+
+def paths(system: str | None = None) -> tuple[Path, Path]:
+    return (MAC_DATA, MAC_APP) if (system or platform.system()) == 'Darwin' else (DATA, APP)
 
 
 @dataclass(frozen=True)
@@ -29,6 +35,7 @@ class Plan:
     credential_file: Path
     bundle: Path
     upgrade: bool = False
+    system: str = 'Linux'
 
 
 def compatibility(*, system: str | None = None, machine: str | None = None, python_version: tuple[int, int] | None = None, service_manager: bool | None = None) -> list[Check]:
@@ -36,17 +43,20 @@ def compatibility(*, system: str | None = None, machine: str | None = None, pyth
     system = system or platform.system()
     machine = machine or platform.machine()
     python_version = python_version or sys.version_info[:2]
-    service_manager = shutil.which('systemctl') is not None if service_manager is None else service_manager
+    service_manager = shutil.which('launchctl' if system == 'Darwin' else 'systemctl') is not None if service_manager is None else service_manager
+    target_data, _ = paths(system)
     return [
-        Check('operating_system', 'PASS' if system == 'Linux' else 'FAIL', system, 'Linux x86-64 required' if system != 'Linux' else ''),
+        Check('operating_system', 'PASS' if system in ('Linux', 'Darwin') else 'FAIL', system, 'Linux or Intel macOS required' if system not in ('Linux', 'Darwin') else ''),
         Check('architecture', 'PASS' if machine in ('x86_64', 'AMD64') else 'FAIL', machine, 'x86-64 required' if machine not in ('x86_64','AMD64') else ''),
         Check('python_runtime', 'PASS' if python_version == (3,12) else 'FAIL', f'{python_version[0]}.{python_version[1]}', 'The bundle requires Python 3.12'),
-        Check('service_manager', 'PASS' if service_manager else 'FAIL', 'systemd available' if service_manager else 'systemd missing'),
-        Check('storage_target', 'PASS' if DATA.parent.exists() else 'WARNING', str(DATA), 'Verify persistent filesystem and permissions' if not DATA.parent.exists() else ''),
+        Check('service_manager', 'PASS' if service_manager else 'FAIL', ('launchd' if system == 'Darwin' else 'systemd') + (' available' if service_manager else ' missing')),
+        Check('storage_target', 'PASS' if target_data.parent.exists() else 'WARNING', str(target_data), 'Verify persistent filesystem and permissions' if not target_data.parent.exists() else ''),
     ]
 
 
-def make_plan(bundle: Path, *, lab: str, url: str, credential: Path, name: str | None = None, directory: Path = DATA, device_id: str | None = None) -> Plan:
+def make_plan(bundle: Path, *, lab: str, url: str, credential: Path, name: str | None = None, directory: Path | None = None, device_id: str | None = None, system: str | None = None) -> Plan:
+    system = system or platform.system()
+    directory = directory or paths(system)[0]
     version = __import__('json').loads((bundle / 'release-info.json').read_text())['version']
     existing = (directory / 'config.json').exists()
     hostname = socket.gethostname()
@@ -63,7 +73,7 @@ def make_plan(bundle: Path, *, lab: str, url: str, credential: Path, name: str |
         device_id = device_id or str(uuid4())
         display_name = name or hostname
     Config.from_dict({'schema_version':1,'device_id':device_id,'laboratory_id':lab,'heartbeat_node_url':url,'credential_file':str(credential),'system_hostname':hostname,'display_name':display_name})
-    return Plan(version, lab, url, display_name, hostname, device_id, credential, bundle, existing)
+    return Plan(version, lab, url, display_name, hostname, device_id, credential, bundle, existing, system)
 
 
 def connection_checks(plan: Plan, *, scratch: Path) -> list[Check]:
@@ -80,10 +90,10 @@ def install(plan: Plan, *, unattended: bool = False, progress: Callable[[str], N
     command = [str(plan.bundle / 'system-install.sh'), '--unattended']
     env = dict(os.environ, LAB_MONITOR_LAB_ID=plan.laboratory_id, LAB_MONITOR_NODE_URL=plan.heartbeat_node_url,
                LAB_MONITOR_DISPLAY_NAME=plan.display_name, LAB_MONITOR_CREDENTIAL_SOURCE=str(plan.credential_file),
-               LAB_MONITOR_WHEELHOUSE=str(plan.bundle / 'wheelhouse'), LAB_MONITOR_PACKAGE_WHEEL=f'lab-monitor[linux]=={plan.version}')
+               LAB_MONITOR_WHEELHOUSE=str(plan.bundle / 'wheelhouse'), LAB_MONITOR_PACKAGE_WHEEL=f'lab-monitor[{"linux" if plan.system == "Linux" else "installer"}]=={plan.version}')
     if os.geteuid() != 0:
         command = ['sudo', '--preserve-env=LAB_MONITOR_LAB_ID,LAB_MONITOR_NODE_URL,LAB_MONITOR_DISPLAY_NAME,LAB_MONITOR_CREDENTIAL_SOURCE,LAB_MONITOR_WHEELHOUSE,LAB_MONITOR_PACKAGE_WHEEL', *command]
-    progress('Installing application and systemd service')
+    progress('Installing application and native service')
     with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         assert process.stdout is not None
         for line in process.stdout:

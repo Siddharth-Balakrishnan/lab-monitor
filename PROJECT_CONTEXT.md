@@ -1,6 +1,14 @@
 # Project context
 
-Status: Phase 5B Git/release/installer implementation completed on 2026-12-20, with native deployment gates outstanding. Phase 5A baseline was committed on main. Native Windows build and validation remain outstanding; Phase 6 has not started.
+Status: Phase 6 Intel macOS portable implementation in progress on `feature/phase-6-macos-agent`; native macOS installation, power behavior, and release validation remain outstanding. Native Windows build and validation remain outstanding.
+
+## Phase 6 checkpoint
+
+- Synced main to Phase 5B PR #1 merge; the 65-test baseline passed. PR #1 Python and Linux-package checks passed; CodeRabbit remained pending, with no failed or cancelled checks observed.
+- Added a macOS boot-session adapter, LaunchDaemon runtime, service diagnostics, native installer/uninstaller and plist, shared installer platform paths, Intel-only offline build preparation, and macOS bootstrap platform selection. Stable release metadata still advertises no macOS artifact.
+- Apple documents that `kIOMessageSystemWillPowerOff` is not delivered to user-space clients. No reliable LaunchDaemon shutdown indication or retrospective authoritative record was established. The adapter therefore never treats SIGTERM as shutdown and does not classify an unfinished previous session as unexpected without evidence. This is a release gate.
+- Portable tests reached 70 passed on Linux with 26 third-party warnings; native macOS CI and installation results are pending. Shell syntax, Python compilation, and wheel/sdist build passed. Installer xterm screenshots at 80/100/120 columns on dark/light backgrounds were regenerated from the original RIT image, with explicit simulated-demonstration labels. No service was installed or power event performed on the development host.
+- Carry forward Linux native systemd/upgrades and shutdown cancellation, Windows native EXE/Inno/SCM/Fast Startup, Docker volume lifecycle, production signing key, and CAI deployment gates.
 
 ## Goal
 
