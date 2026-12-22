@@ -1,6 +1,6 @@
 # Windows x86-64 package preparation and installation
 
-**Status:** Windows source adapter, SCM service, packaging specifications, and Inno Setup source are prepared. The Phase 7A.2 manual Windows Actions workflow is intended to produce a versioned development installer artifact and SHA-256 file. No native artifact has yet been built or installed. Do not treat this as production-ready.
+**Status:** Windows source adapter, SCM service, packaging specifications, and Inno Setup source are prepared. The manual Windows Actions workflow successfully built the 0.6.2 x64 development installer on 22/12/2026 (run `51019552116`) and its downloaded SHA-256 matched. This confirms packaging only; there has been no physical Windows installation or power/service validation. Do not treat this as production-ready.
 
 ## Build on Windows 10/11 x86-64
 
@@ -12,6 +12,8 @@ ISCC.exe /DAppVersion=0.6.2 installers\windows\LabMonitor.iss
 ```
 
 `build.ps1` builds two onedir PyInstaller distributions: a console CLI and a no-console SCM service. The split keeps normal service operation free of a console while allowing command-line administration. Inno Setup produces `installers\windows\Output\LabMonitorSetup-0.6.2-x64.exe`; the manual GitHub Actions workflow uploads it as `LabMonitorSetup-0.6.2-x64-dev` with `SHA256SUMS.txt`. This is a development artifact, not Authenticode or production release signing. `/download/windows` remains unavailable. Linux compilation does not verify Windows executables; native SCM/install and power behavior still require the actual Windows 11 test computer.
+
+Verified artifact from [Actions run 51019552116](https://github.com/Siddharth-Balakrishnan/lab-monitor/actions/runs/51019552116): 26,139,403 bytes, SHA-256 `c7ef06d9f1c1d60af7f499cda95a0593ff378460b862f516cb51cdb2021850d7`. The locally downloaded copy is outside the repository under `~/.local/share/lab-monitor/windows-dev/51019552116/payload/`. Check it with `sha256sum -c SHA256SUMS.txt` on Linux or the PowerShell command in `docs/windows-native-validation.md`. The Actions artifact expires after 14 days; preserve the local verified copy for the approved test window. It is not production-signed.
 
 ## Enrollment and install
 
