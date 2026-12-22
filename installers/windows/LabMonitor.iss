@@ -43,8 +43,11 @@ begin
   ExtractTemporaryFile('Test-Connection.ps1');
   if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
     '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Test-Connection.ps1') + '" -Lab "' + ConfigPage.Values[0] + '" -Url "' + ConfigPage.Values[1] + '" -DeviceId "' + DeviceId + '" -CredentialFile "' + Credential + '" -CaBundle "' + CaPage.Values[0] + '" -OutputFile "' + Report + '"',
-    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and LoadStringFromFile(Report, Output) then
-    MsgBox('Device UUID: ' + DeviceId + #13#10 + Output, mbInformation, MB_OK)
+    '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then begin
+    if LoadStringFromFile(Report, Output) then
+      MsgBox('Device UUID: ' + DeviceId + #13#10 + Output, mbInformation, MB_OK)
+    else MsgBox('Connection test report could not be read.', mbError, MB_OK);
+  end
   else MsgBox('Connection test could not run. Review the entered settings.', mbError, MB_OK);
 end;
 
@@ -64,9 +67,12 @@ begin
     DeviceId := Trim(DeviceId);
   end else begin
     ExtractTemporaryFile('New-DeviceId.ps1');
-    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+    if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\New-DeviceId.ps1') + '" -OutputFile "' + ExpandConstant('{tmp}\new-device-id.txt') + '"',
-      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or not LoadStringFromFile(ExpandConstant('{tmp}\new-device-id.txt'), DeviceId) then
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then begin
+      if not LoadStringFromFile(ExpandConstant('{tmp}\new-device-id.txt'), DeviceId) then
+        RaiseException('Unable to generate device UUID');
+    end else
       RaiseException('Unable to generate device UUID');
     DeviceId := Trim(DeviceId);
   end;
