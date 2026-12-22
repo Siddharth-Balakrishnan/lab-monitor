@@ -1,4 +1,6 @@
-#define AppVersion "0.5.0"
+#ifndef AppVersion
+  #define AppVersion "0.6.2-dev"
+#endif
 [Setup]
 AppName=Lab Monitor
 AppVersion={#AppVersion}
@@ -25,6 +27,7 @@ Filename: "{app}\LabMonitorService\lab-monitor-service.exe"; Parameters: "remove
 var
   ConfigPage: TInputQueryWizardPage;
   CredentialPage: TInputFileWizardPage;
+  CaPage: TInputFileWizardPage;
   UseHostname: TNewCheckBox;
   TestButton: TNewButton;
   DeviceId: String;
@@ -49,7 +52,7 @@ begin
   Report := ExpandConstant('{tmp}\lab-monitor-test.txt');
   ExtractTemporaryFile('Test-Connection.ps1');
   if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
-    '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Test-Connection.ps1') + '" -Lab "' + ConfigPage.Values[0] + '" -Url "' + ConfigPage.Values[1] + '" -DeviceId "' + DeviceId + '" -CredentialFile "' + Credential + '" -OutputFile "' + Report + '"',
+    '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Test-Connection.ps1') + '" -Lab "' + ConfigPage.Values[0] + '" -Url "' + ConfigPage.Values[1] + '" -DeviceId "' + DeviceId + '" -CredentialFile "' + Credential + '" -CaBundle "' + CaPage.Values[0] + '" -OutputFile "' + Report + '"',
     '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and LoadStringFromFile(Report, Output) then
     MsgBox('Device UUID: ' + DeviceId + #13#10 + Output, mbInformation, MB_OK)
   else MsgBox('Connection test could not run. Review the entered settings.', mbError, MB_OK);
@@ -83,15 +86,17 @@ begin
   UseHostname.Checked := True;
   CredentialPage := CreateInputFilePage(ConfigPage.ID, 'Enrollment credential', 'Select the per-device credential file', 'The file must belong to the UUID shown on the previous page.');
   CredentialPage.Add('Credential file:', 'Credential files|*.*', '.txt');
+  CaPage := CreateInputFilePage(CredentialPage.ID, 'Trusted node CA', 'Select the development or college CA bundle', 'TLS verification stays enabled. The root certificate must already be trusted by Windows for this pre-install test.');
+  CaPage.Add('CA certificate PEM (optional):', 'PEM certificates|*.pem;*.crt', '.pem');
   TestButton := TNewButton.Create(WizardForm);
-  TestButton.Parent := CredentialPage.Surface;
-  TestButton.Top := CredentialPage.Edits[0].Top + CredentialPage.Edits[0].Height + ScaleY(15);
+  TestButton.Parent := CaPage.Surface;
+  TestButton.Top := CaPage.Edits[0].Top + CaPage.Edits[0].Height + ScaleY(15);
   TestButton.Caption := 'Test Connection';
   TestButton.OnClick := @TestClick;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var ResultCode: Integer; NameArg, Target, Cli, ServiceExe, ActualId: String;
+var ResultCode: Integer; NameArg, CaArg, Target, Cli, ServiceExe, ActualId: String;
 begin
   if CurStep = ssInstall then begin
     ServiceExe := ExpandConstant('{app}\LabMonitorService\lab-monitor-service.exe');
@@ -105,8 +110,15 @@ begin
   ServiceExe := ExpandConstant('{app}\LabMonitorService\lab-monitor-service.exe');
   if not FileExists(Target + '\config.json') then begin
     ActualId := DeviceId;
+    CaArg := '';
+    if (CaPage.Values[0] <> '') then begin
+      if not FileCopy(CaPage.Values[0], Target + '\node-ca.pem', False) then begin
+        MsgBox('CA bundle copy failed. Service was not started.', mbError, MB_OK); Exit;
+      end;
+      CaArg := ' --ca-bundle "' + Target + '\node-ca.pem"';
+    end;
     if UseHostname.Checked then NameArg := '' else NameArg := ' --name "' + ConfigPage.Values[2] + '"';
-    if not Exec(Cli, '--data-dir "' + Target + '" config init --lab "' + ConfigPage.Values[0] + '" --node-url "' + ConfigPage.Values[1] + '" --credential-file "' + Target + '\credential" --device-id "' + ActualId + '"' + NameArg, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
+    if not Exec(Cli, '--data-dir "' + Target + '" config init --lab "' + ConfigPage.Values[0] + '" --node-url "' + ConfigPage.Values[1] + '" --credential-file "' + Target + '\credential" --device-id "' + ActualId + '"' + NameArg + CaArg, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or (ResultCode <> 0) then begin
       MsgBox('Configuration failed. Service was not started.', mbError, MB_OK); Exit;
     end;
   end;

@@ -2,6 +2,7 @@ name: windows-package
 on: [workflow_dispatch]
 permissions:
   contents: read
+  actions: write
 jobs:
   native-build:
     runs-on: windows-latest
@@ -15,11 +16,23 @@ jobs:
         run: installers/windows/build.ps1
       - shell: pwsh
         run: |
+          $version = (& .build-venv/Scripts/python.exe -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])").Trim()
           choco install innosetup --yes --no-progress
-          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" installers\windows\LabMonitor.iss
-          if (!(Test-Path installers/windows/Output/LabMonitorSetup-0.5.0-x64.exe)) { throw 'Installer missing' }
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$version" installers\windows\LabMonitor.iss
+          $installer = "installers/windows/Output/LabMonitorSetup-$version-x64.exe"
+          if (!(Test-Path $installer)) { throw 'Installer missing' }
+          New-Item -ItemType Directory -Force dist/windows | Out-Null
+          Copy-Item $installer dist/windows/
+          $hash = (Get-FileHash "dist/windows/LabMonitorSetup-$version-x64.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  LabMonitorSetup-$version-x64.exe" | Set-Content dist/windows/SHA256SUMS.txt -Encoding ascii
       - shell: pwsh
         run: |
           if (!(Test-Path dist/LabMonitorCLI/lab-monitor.exe)) { throw 'CLI executable missing' }
           if (!(Test-Path dist/LabMonitorService/lab-monitor-service.exe)) { throw 'Service executable missing' }
-          Write-Host 'Inno Setup compilation and native power validation remain release gates.'
+          Write-Host 'Installer compiled on Windows x64; native service and power validation remain release gates.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LabMonitorSetup-0.6.2-x64-dev
+          path: dist/windows/*
+          if-no-files-found: error
+          retention-days: 14

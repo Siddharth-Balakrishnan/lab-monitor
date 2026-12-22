@@ -53,6 +53,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--credential-file", required=True)
     init.add_argument("--name")
     init.add_argument("--device-id")
+    init.add_argument("--ca-bundle", help="PEM CA certificate bundle for the heartbeat node")
     events = commands.add_parser("events")
     event_commands = events.add_subparsers(dest="events_command", required=True)
     event_commands.add_parser("list")
@@ -84,7 +85,7 @@ def execute(args: argparse.Namespace) -> int:
     if args.command == "config" and args.config_command == "init":
         ensure_directory(directory)
         with AgentLock(directory / "agent.lock"):
-            config = initialize_config(directory, laboratory_id=args.lab, heartbeat_node_url=args.node_url, credential_file=args.credential_file, display_name=args.name, device_id=args.device_id)
+            config = initialize_config(directory, laboratory_id=args.lab, heartbeat_node_url=args.node_url, credential_file=args.credential_file, display_name=args.name, device_id=args.device_id, tls_ca_file=args.ca_bundle)
         print(json.dumps(_redacted(config), indent=2))
         return 0
     if args.command == "config" and args.config_command == "set-name":

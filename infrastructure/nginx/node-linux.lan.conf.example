@@ -3,11 +3,14 @@
 server {
     listen 192.0.2.10:443 ssl;
     server_name node-linux.lab.example.edu;
-    ssl_certificate /etc/ssl/certs/lab-monitor-node-linux-fullchain.pem;
-    ssl_certificate_key /etc/ssl/private/lab-monitor-node-linux.key;
+    ssl_certificate /etc/ssl/certs/lab-monitor-dev-fullchain.pem;
+    ssl_certificate_key /etc/ssl/private/lab-monitor-dev.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     client_max_body_size 1m;
     location / {
+        # Replace with actual source addresses observed at the Ubuntu host.
+        allow 192.0.2.101;
+        deny all;
         proxy_pass http://127.0.0.1:8201;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;

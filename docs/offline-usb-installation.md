@@ -12,3 +12,7 @@ Confirm the archive name and digest in `manifest.json` match `checksums.sha256`;
 # macOS preparation
 
 Future macOS USB bundles must be separate signed artifacts: `lab-monitor-VERSION-macos-arm64.tar.gz` and `lab-monitor-VERSION-macos-x64.tar.gz`. Transfer the matching signed manifest, detached signature, and independently trusted public key. Verify authenticity and SHA-256 before extraction. Each package must include its native runtime and dependencies for genuinely offline installation, with no target-host Python, Rosetta, Homebrew, Docker, or Git requirement. No macOS artifact has been released or native-tested; the existing Intel-only bundle preparation does not meet this revised requirement.
+
+## Windows development installer
+
+The Windows x64 Actions artifact is a self-contained Inno Setup executable containing onedir PyInstaller CLI and service builds. Copy the verified installer and `SHA256SUMS.txt` to controlled USB storage. Verify the checksum on the target before running it. Keep the per-device credential and internal CA root on separate restricted media/files; the installer does not embed credentials or production signing keys. The current development artifact is unsigned and is not a public release.

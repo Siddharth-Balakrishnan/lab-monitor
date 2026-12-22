@@ -3,11 +3,14 @@
 server {
     listen 192.0.2.10:443 ssl;
     server_name node-mac.lab.example.edu;
-    ssl_certificate /etc/ssl/certs/lab-monitor-node-mac-fullchain.pem;
-    ssl_certificate_key /etc/ssl/private/lab-monitor-node-mac.key;
+    ssl_certificate /etc/ssl/certs/lab-monitor-dev-fullchain.pem;
+    ssl_certificate_key /etc/ssl/private/lab-monitor-dev.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     client_max_body_size 1m;
     location / {
+        # Replace with the Mac's actual source address observed at the host.
+        allow 192.0.2.102;
+        deny all;
         proxy_pass http://127.0.0.1:8202;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-Proto https;

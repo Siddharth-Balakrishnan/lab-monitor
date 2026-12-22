@@ -1,6 +1,6 @@
 # Project context
 
-Status: Phase 7A.1 local Linux pilot is active on `feature/phase-7a1-linux-pilot-prep`. Native Ubuntu installation 0.6.1 is successful; the service is active and enabled, and a genuine heartbeat and startup event are synchronized and visible in the local dashboard. Phase 6 portable work is accepted. No CAI deployment has occurred.
+Status: Phase 7A.2 shared LAN/Windows preparation is underway on `feature/phase-7a2-windows-native-pilot`, branched from `2593d68`. The separate Phase 7A.1 Ubuntu pilot remains in place. The user identifies the working pilot agent as 0.6.2; the service is active/enabled. No CAI deployment has occurred.
 
 ## Phase 6 checkpoint
 
@@ -83,6 +83,17 @@ No database, activity surveillance, or uptime/utilization calculations. Git is a
 - The Windows test computer is user-confirmed as Windows 11 Home Single Language build 26300, AMD Ryzen 7 6800H, x86-64, hostname `SAN`. It remains unvalidated.
 - Revised macOS compatibility targets are separate native arm64 and x86_64 releases, with no Rosetta or target-host development dependencies. Each offline artifact must package a compatible native Python runtime, dependencies, verifier, LaunchDaemon installer, diagnostics, and RIT-branded terminal UI. The existing adapter, builder, and bootstrap are Intel-oriented and do not yet meet these requirements.
 - Future roadmap is split into Phase 7A.3A (Apple Silicon implementation/packaging), 7A.3B (native Apple Silicon validation), and 7A.3C (Intel validation when real Intel hardware becomes available). Supported macOS versions are undetermined; 26.5.1 is not a support claim. Native shutdown feasibility remains unresolved on both architectures. Neither is production-ready. No implementation or remote/privileged Mac installation was started in this documentation correction.
+
+## Phase 7A.2 shared LAN and Windows preparation
+
+- Created dedicated branch `feature/phase-7a2-windows-native-pilot` from `2593d68`; no other branch was merged. Full suite baseline: **93 passed**, 26 existing third-party deprecation warnings.
+- Read-only checks showed `lab-monitor.service` active and enabled, CLI `lab-monitor 0.6.2`, and all four Lab Monitor pilot containers healthy. Central/dashboard port 8100 and node ports 8201–8203 remain bound to loopback. No container, volume, Ubuntu agent, DNS, Nginx, firewall, trust store, remote machine, or CAI service was modified.
+- The user reports five matching genuine events in agent/node/central and zero pending events. The repository's redacted cross-tier checker was attempted but could not run because noninteractive sudo authentication was unavailable; independent cross-tier equality is not claimed by this session.
+- Added optional `tls_ca_file` config and `--ca-bundle` CLI support. HTTPX uses that explicit PEM CA bundle for HTTPS; TLS diagnostics use the same root and fail when the configured bundle is absent. No verification bypass is present. This change is source-only and was not installed on the Ubuntu pilot.
+- Prepared source-restricted LAN Nginx templates with placeholder addresses/names and `deny all`, plus `scripts/create_dev_lan_ca.sh`. A development CA and server certificate were generated under the user's private config directory outside Git; the directory is 0700, private keys 0600, and OpenSSL chain verification passed. No private key, certificate, IP, or machine credential is tracked. The placeholders still need an approved stable LAN address/internal DNS and observed client-source addresses before activation.
+- Updated the Inno Setup configuration wizard to accept an optional PEM CA bundle and pass the installed path to the agent config. Existing ProgramData configuration/history remains preserved on upgrades/removal by design. Fixed the manual Windows x64 workflow to derive version from `pyproject.toml`, produce a SHA-256 file, and upload a 14-day development artifact. Workflow has not run yet, so no Windows installer artifact exists at this checkpoint.
+- Added a Windows 11 native validation procedure. Linux cannot validate PyInstaller/pywin32 SCM hosting or Inno Setup. The actual Windows 11 computer still requires native build artifact verification and separately approved remote installation/testing.
+- Added validated argument handling and tests for restricted vhost rendering, optional CA-bundle config persistence, actual HTTPX `verify` wiring, missing-CA diagnostics, and refusal to generate a CA inside the repository. Regression suite: **100 passed**, 26 existing deprecation warnings. Shell syntax, Python compilation, Compose configuration, and `git diff --check` pass. The manual Windows Actions build/artifact integrity still needs execution. LAN listener activation is deliberately held at the approval gate.
 
 ## Environment observed
 

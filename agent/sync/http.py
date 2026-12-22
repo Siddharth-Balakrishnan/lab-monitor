@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from urllib.parse import urlparse
 
 from agent.core.config import Config
 from shared.events import utc_now
@@ -14,7 +15,8 @@ from shared.events import utc_now
 class HTTPTransport:
     def __init__(self, config: Config, *, client: httpx.Client | None = None, timeout: float = 5.0, operating_system: str = "linux"):
         self.config = config
-        self.client = client or httpx.Client()
+        is_https = urlparse(config.heartbeat_node_url).scheme == "https"
+        self.client = client or httpx.Client(verify=config.tls_ca_file if is_https and config.tls_ca_file else True)
         self.owns_client = client is None
         self.timeout = timeout
         self.operating_system = operating_system

@@ -191,7 +191,7 @@ def test_diagnostic_tls_failure_and_storage_failure(tmp_path: Path, monkeypatch)
         def wrap_socket(self,*args,**kwargs): raise ssl.SSLError('certificate invalid')
     monkeypatch.setattr(socket,'getaddrinfo',lambda *a,**k:[(1,2,3,'',('localhost',8443))])
     monkeypatch.setattr(socket,'create_connection',lambda *a,**k:Connection())
-    monkeypatch.setattr(ssl,'create_default_context',lambda:Context())
+    monkeypatch.setattr(ssl,'create_default_context',lambda **kwargs:Context())
     result={c.name:c for c in diagnose(tmp_path,config=secure)}
     assert result['tls'].status=='FAIL' and result['device_auth'].status=='SKIPPED'
     import agent.diagnostics as module
@@ -200,6 +200,55 @@ def test_diagnostic_tls_failure_and_storage_failure(tmp_path: Path, monkeypatch)
     result={c.name:c for c in diagnose(tmp_path,config=cfg,network=False)}
     assert result['storage'].status=='FAIL'
     assert 'private path' not in json.dumps([c.to_dict() for c in result.values()])
+
+
+def test_explicit_ca_bundle_is_forwarded_to_httpx_and_preserved_on_upgrade(tmp_path: Path, monkeypatch):
+    from agent.sync.http import HTTPTransport
+    from agent.core.config import initialize_config
+    ca = tmp_path / 'college-dev-ca.pem'
+    ca.write_text('public certificate fixture', encoding='utf-8')
+    cfg = initialize_config(tmp_path, laboratory_id='LAB-TEST', heartbeat_node_url='https://node-test.example.edu', credential_file=str(tmp_path / 'credential'), tls_ca_file=str(ca))
+    captured = {}
+    class Client:
+        def __init__(self, **kwargs): captured.update(kwargs)
+        def close(self): pass
+    monkeypatch.setattr('agent.sync.http.httpx.Client', Client)
+    transport = HTTPTransport(cfg)
+    assert captured['verify'] == str(ca)
+    transport.close()
+    upgraded = initialize_config(tmp_path, laboratory_id='LAB-TEST', heartbeat_node_url='https://node-test.example.edu', credential_file=str(tmp_path / 'credential'))
+    assert upgraded.device_id == cfg.device_id
+    assert upgraded.tls_ca_file == str(ca)
+
+
+def test_config_rejects_invalid_ca_bundle_path(tmp_path: Path):
+    from agent.core.config import Config
+    cfg = config(tmp_path)
+    data = cfg.to_dict()
+    data['tls_ca_file'] = ''
+    with pytest.raises(ValueError, match='TLS CA bundle'):
+        Config.from_dict(data)
+
+
+def test_diagnostic_reports_missing_configured_ca_bundle(tmp_path: Path):
+    from agent.core.config import Config
+    cfg = config(tmp_path)
+    data = cfg.to_dict()
+    data['tls_ca_file'] = str(tmp_path / 'missing-root.pem')
+    result = {check.name: check for check in diagnose(tmp_path, config=Config.from_dict(data), network=False)}
+    assert result['tls_ca_bundle'].status == 'FAIL'
+
+
+def test_windows_packaging_keeps_data_and_uses_versioned_native_artifact():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    iss = (root / 'installers/windows/LabMonitor.iss').read_text(encoding='utf-8')
+    workflow = (root / '.github/workflows/windows-package.yml').read_text(encoding='utf-8')
+    assert 'AppVersion' in iss and '{commonappdata}\\LabMonitor' in iss
+    assert 'node-ca.pem' in iss and '--ca-bundle' in iss
+    assert 'actions/upload-artifact@v4' in workflow
+    assert 'Get-FileHash' in workflow and 'LabMonitorSetup-$version-x64.exe' in workflow
+    assert 'LabMonitorSetup-0.5.0' not in workflow
 
 
 def test_diagnostic_service_warning(tmp_path: Path,monkeypatch):
