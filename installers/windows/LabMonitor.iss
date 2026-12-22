@@ -18,6 +18,7 @@ Source: "..\..\dist\LabMonitorCLI\*"; DestDir: "{app}\LabMonitorCLI"; Flags: rec
 Source: "..\..\dist\LabMonitorService\*"; DestDir: "{app}\LabMonitorService"; Flags: recursesubdirs createallsubdirs ignoreversion
 Source: "Test-Connection.ps1"; Flags: dontcopy
 Source: "Read-DeviceId.ps1"; Flags: dontcopy
+Source: "New-DeviceId.ps1"; Flags: dontcopy
 
 [UninstallRun]
 Filename: "{app}\LabMonitorService\lab-monitor-service.exe"; Parameters: "stop"; Flags: runhidden waituntilterminated
@@ -33,17 +34,6 @@ var
   DeviceId: String;
   Configured: Boolean;
   PostReport: String;
-
-function CoCreateGuid(var Guid: TGUID): HRESULT;
-  external 'CoCreateGuid@ole32.dll stdcall';
-
-function NewDeviceId: String;
-var G: TGUID;
-begin
-  if CoCreateGuid(G) <> 0 then RaiseException('Unable to generate device UUID');
-  Result := Lowercase(Format('%.8x-%.4x-%.4x-%.2x%.2x-%.2x%.2x%.2x%.2x%.2x%.2x',
-    [G.D1,G.D2,G.D3,G.D4[0],G.D4[1],G.D4[2],G.D4[3],G.D4[4],G.D4[5],G.D4[6],G.D4[7]]));
-end;
 
 procedure TestClick(Sender: TObject);
 var ResultCode: Integer; Report: String; Output: String; Credential: String;
@@ -61,7 +51,6 @@ end;
 procedure InitializeWizard;
 var Existing: String; ResultCode: Integer;
 begin
-  DeviceId := NewDeviceId();
   Configured := False;
   Existing := ExpandConstant('{commonappdata}\LabMonitor\config.json');
   if FileExists(Existing) then begin
@@ -72,6 +61,13 @@ begin
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
     if not LoadStringFromFile(ExpandConstant('{tmp}\existing-device-id.txt'), DeviceId) then
       RaiseException('Existing device UUID could not be read');
+    DeviceId := Trim(DeviceId);
+  end else begin
+    ExtractTemporaryFile('New-DeviceId.ps1');
+    if not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
+      '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\New-DeviceId.ps1') + '" -OutputFile "' + ExpandConstant('{tmp}\new-device-id.txt') + '"',
+      '', SW_HIDE, ewWaitUntilTerminated, ResultCode) or not LoadStringFromFile(ExpandConstant('{tmp}\new-device-id.txt'), DeviceId) then
+      RaiseException('Unable to generate device UUID');
     DeviceId := Trim(DeviceId);
   end;
   ConfigPage := CreateInputQueryPage(wpSelectDir, 'Laboratory configuration', 'Configure this computer', 'Provision this device UUID on its laboratory node before supplying its enrollment credential: ' + DeviceId);

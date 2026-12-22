@@ -249,6 +249,9 @@ def test_windows_packaging_keeps_data_and_uses_versioned_native_artifact():
     assert 'actions/upload-artifact@v4' in workflow
     assert 'Get-FileHash' in workflow and 'LabMonitorSetup-$version-x64.exe' in workflow
     assert 'LabMonitorSetup-0.5.0' not in workflow
+    generator = (root / 'installers/windows/New-DeviceId.ps1').read_text(encoding='utf-8')
+    assert '[Guid]::NewGuid()' in generator
+    assert 'CoCreateGuid' not in iss
 
 
 def test_diagnostic_service_warning(tmp_path: Path,monkeypatch):
