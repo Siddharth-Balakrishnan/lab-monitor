@@ -33,10 +33,10 @@ var
   TestButton: TNewButton;
   DeviceId: String;
   Configured: Boolean;
-  PostReport: String;
+  PostReport: AnsiString;
 
 procedure TestClick(Sender: TObject);
-var ResultCode: Integer; Report: String; Output: String; Credential: String;
+var ResultCode: Integer; Report: String; Output: AnsiString; Credential: String;
 begin
   Credential := CredentialPage.Values[0];
   Report := ExpandConstant('{tmp}\lab-monitor-test.txt');
@@ -52,7 +52,7 @@ begin
 end;
 
 procedure InitializeWizard;
-var Existing: String; ResultCode: Integer;
+var Existing: String; ResultCode: Integer; DeviceIdText: AnsiString;
 begin
   Configured := False;
   Existing := ExpandConstant('{commonappdata}\LabMonitor\config.json');
@@ -62,16 +62,18 @@ begin
     Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\Read-DeviceId.ps1') + '" -ConfigFile "' + Existing + '" -OutputFile "' + ExpandConstant('{tmp}\existing-device-id.txt') + '"',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode);
-    if not LoadStringFromFile(ExpandConstant('{tmp}\existing-device-id.txt'), DeviceId) then
+    if not LoadStringFromFile(ExpandConstant('{tmp}\existing-device-id.txt'), DeviceIdText) then
       RaiseException('Existing device UUID could not be read');
+    DeviceId := DeviceIdText;
     DeviceId := Trim(DeviceId);
   end else begin
     ExtractTemporaryFile('New-DeviceId.ps1');
     if Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'),
       '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{tmp}\New-DeviceId.ps1') + '" -OutputFile "' + ExpandConstant('{tmp}\new-device-id.txt') + '"',
       '', SW_HIDE, ewWaitUntilTerminated, ResultCode) then begin
-      if not LoadStringFromFile(ExpandConstant('{tmp}\new-device-id.txt'), DeviceId) then
+      if not LoadStringFromFile(ExpandConstant('{tmp}\new-device-id.txt'), DeviceIdText) then
         RaiseException('Unable to generate device UUID');
+      DeviceId := DeviceIdText;
     end else
       RaiseException('Unable to generate device UUID');
     DeviceId := Trim(DeviceId);
