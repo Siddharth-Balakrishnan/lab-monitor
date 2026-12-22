@@ -36,7 +36,7 @@ def workflow(bundle: Path, *, unattended: bool = False, dry_run: bool = False) -
         lab=os.environ['LAB_MONITOR_LAB_ID']; url=os.environ['LAB_MONITOR_NODE_URL']
         credential=Path(os.environ['LAB_MONITOR_CREDENTIAL_SOURCE'])
         name=os.environ.get('LAB_MONITOR_DISPLAY_NAME') or socket.gethostname()
-        plan=make_plan(bundle,lab=lab,url=url,credential=credential,name=name)
+        plan=make_plan(bundle,lab=lab,url=url,credential=credential,name=name,device_id=os.environ.get('LAB_MONITOR_DEVICE_ID'),directory=DATA)
         ui.summary(out,plan)
         with tempfile.TemporaryDirectory() as scratch:
             checks=connection_checks(plan,scratch=Path(scratch))
@@ -71,7 +71,7 @@ def workflow(bundle: Path, *, unattended: bool = False, dry_run: bool = False) -
             if url is None or url==':back': continue
             try:
                 placeholder=Path(current.credential_file) if current else DATA / 'credential'
-                plan=make_plan(bundle,lab=lab,url=url,credential=placeholder,name=name,device_id=identity)
+                plan=make_plan(bundle,lab=lab,url=url,credential=placeholder,name=name,device_id=identity,directory=DATA)
                 identity=plan.device_id
             except (ValueError,OSError) as exc:
                 out.print(f'[red]Invalid configuration: {type(exc).__name__}[/red]'); continue
@@ -79,7 +79,7 @@ def workflow(bundle: Path, *, unattended: bool = False, dry_run: bool = False) -
             out.print('Provision this UUID on the laboratory node, then select its credential file. No shared token is used.')
             cred=ui.ask_text('Credential file path (Back: enter :back)',str(current.credential_file) if current else '')
             if cred is None or cred==':back': continue
-            try: plan=make_plan(bundle,lab=lab,url=url,credential=Path(cred),name=name,device_id=identity)
+            try: plan=make_plan(bundle,lab=lab,url=url,credential=Path(cred),name=name,device_id=identity,directory=DATA)
             except (ValueError,OSError): out.print('[red]Invalid configuration[/red]'); continue
             if not plan.credential_file.is_file(): out.print('[red]Credential file missing[/red]'); continue
             while True:

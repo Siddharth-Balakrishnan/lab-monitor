@@ -4,7 +4,7 @@ Lab Monitor is a file-based laboratory computer monitor. Each computer records p
 
 **Current status:** Phases 0–6 portable implementations are present. Native pilot, shutdown and release validation remain open; see `PROJECT_CONTEXT.md` and `docs/roadmap-and-testing.md`.
 
-Phase 7A.1 prepares a three-laboratory Docker topology and one-Ubuntu-computer pilot. See [Linux pilot preparation](docs/linux-pilot-preparation.md). No CAI deployment or real-agent screenshot has been produced.
+Phase 7A.1 prepares a three-laboratory Docker topology and one-Ubuntu-computer pilot. See [Linux pilot preparation](docs/linux-pilot-preparation.md). The local Ubuntu host has a partial 0.6.1 recovery bundle prepared; a successful genuine agent heartbeat is not yet verified. No CAI deployment has been made.
 
 ## Design documents
 
@@ -16,7 +16,7 @@ Phase 7A.1 prepares a three-laboratory Docker topology and one-Ubuntu-computer p
 - [Heartbeat node operations and API](docs/node-operations.md)
 - [Central server operations and API](docs/central-operations.md)
 
-The agent requires Python 3.12+, `psutil`, `httpx`, and Linux `dbus-next` for logind shutdown notifications. The node and central server use FastAPI and Uvicorn. Persistent storage uses only JSON and JSONL. Git version control is enabled; no external deployment has been made.
+Source development requires Python 3.12+, `psutil`, `httpx`, and Linux `dbus-next` for logind shutdown notifications. The Linux 0.6.1 offline bundle includes a relocatable Python 3.12 runtime installed under `/opt/lab-monitor/runtime/`, so a target does not need a separately installed Python. The node and central server use FastAPI and Uvicorn. Persistent storage uses only JSON and JSONL. Git version control is enabled; no external deployment has been made.
 
 For isolated development: `uv sync --extra linux --extra node --extra central --extra test`, then `uv run lab-monitor --version` and `uv run pytest -q`. `lab-monitor --data-dir <path> config init --lab LAB-01 --node-url https://node.example --credential-file <path>` prepares a local identity. The node must provision that device ID, and the central server must provision that node ID before the full sync path is active.
 

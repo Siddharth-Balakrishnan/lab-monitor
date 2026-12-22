@@ -75,7 +75,7 @@ services:
 
 networks:
   pilot:
-    internal: true
+    # Default bridge; published host ports remain bound to loopback above.
 
 volumes:
   central-data:

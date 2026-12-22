@@ -73,7 +73,7 @@ def confirm(title: str, default: bool = False) -> bool | None:
 
 
 def installation_progress(out: Console, operation) -> None:
-    stages = ['Stopping existing service if needed', 'Creating persistent directories and ownership', 'Installing application files', 'Installing dependencies from local wheelhouse', 'Saving machine configuration', 'Registering native service', 'Starting native service']
+    stages = ['Stopping existing service if needed', 'Creating persistent directories and ownership', 'Installing root-managed Python runtime', 'Installing application files', 'Installing dependencies from local wheelhouse', 'Validating application as service account', 'Saving machine configuration', 'Registering native service', 'Starting native service']
     with Progress(TextColumn('{task.description}'), BarColumn(), TextColumn('{task.completed}/{task.total}'), console=out) as progress:
         task = progress.add_task('Preparing installation', total=len(stages))
         done = set()

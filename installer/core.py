@@ -90,9 +90,10 @@ def install(plan: Plan, *, unattended: bool = False, progress: Callable[[str], N
     command = [str(plan.bundle / 'system-install.sh'), '--unattended']
     env = dict(os.environ, LAB_MONITOR_LAB_ID=plan.laboratory_id, LAB_MONITOR_NODE_URL=plan.heartbeat_node_url,
                LAB_MONITOR_DISPLAY_NAME=plan.display_name, LAB_MONITOR_CREDENTIAL_SOURCE=str(plan.credential_file),
+               LAB_MONITOR_DEVICE_ID=plan.device_id,
                LAB_MONITOR_WHEELHOUSE=str(plan.bundle / 'wheelhouse'), LAB_MONITOR_PACKAGE_WHEEL=f'lab-monitor[{"linux" if plan.system == "Linux" else "installer"}]=={plan.version}')
     if os.geteuid() != 0:
-        command = ['sudo', '--preserve-env=LAB_MONITOR_LAB_ID,LAB_MONITOR_NODE_URL,LAB_MONITOR_DISPLAY_NAME,LAB_MONITOR_CREDENTIAL_SOURCE,LAB_MONITOR_WHEELHOUSE,LAB_MONITOR_PACKAGE_WHEEL', *command]
+        command = ['sudo', '--preserve-env=LAB_MONITOR_LAB_ID,LAB_MONITOR_NODE_URL,LAB_MONITOR_DISPLAY_NAME,LAB_MONITOR_DEVICE_ID,LAB_MONITOR_CREDENTIAL_SOURCE,LAB_MONITOR_WHEELHOUSE,LAB_MONITOR_PACKAGE_WHEEL', *command]
     progress('Installing application and native service')
     with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         assert process.stdout is not None

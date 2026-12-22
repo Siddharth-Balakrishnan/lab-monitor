@@ -1,6 +1,6 @@
 # Project context
 
-Status: Phase 7A.1 native Linux pilot preparation is underway on `feature/phase-7a1-linux-pilot-prep`, based on the verified Phase 6 checkpoint `320c38e`. Phase 6 portable work is accepted. No CAI deployment or real agent installation has occurred; waiting at native pilot approval gate.
+Status: Phase 7A.1 local Linux pilot setup is underway on `feature/phase-7a1-linux-pilot-prep`, based on the verified Phase 6 checkpoint `320c38e`. A partial native 0.6.0 installation exists on the Ubuntu development host, but the service interpreter could not be traversed by its account and a genuine agent heartbeat is not yet verified. Phase 6 portable work is accepted. No CAI deployment has occurred.
 
 ## Phase 6 checkpoint
 
@@ -17,6 +17,25 @@ Status: Phase 7A.1 native Linux pilot preparation is underway on `feature/phase-
 - Preparing four isolated containers: central, LAB-LINUX, LAB-MAC, LAB-TEST, each with separate persistent volumes; node containers use distinct UIDs. Host ports bind only to loopback for reviewed Nginx proxying. This config is not deployed.
 - Exact credential-separated provisioning and one Ubuntu pilot sequence are in `docs/linux-pilot-preparation.md`. No genuine agent has connected; therefore no real-data screenshot exists.
 - Native install, service verification, network isolation/recovery, reboot, shutdown, upgrade, and uninstall require approval for the specific pilot host and operations. No privileged action, network policy change, public exposure, or live server mutation was performed.
+
+## Phase 7A.1 local pilot setup checkpoint
+
+- Verified clean starting checkpoint `ccb5f8b` on `feature/phase-7a1-linux-pilot-prep`; the requested baseline was **73 passed**, with 26 existing dependency deprecation warnings.
+- Built the Linux x64 0.6.0 development bundle outside the repository under `$XDG_DATA_HOME/lab-monitor/pilot-releases/0.6.0/` (3,671,063 bytes; SHA-256 `33018c748237fcce67db4ef4f95af4af2a9978ebc283c41cdcc62913305a8967`). Verified the Ed25519 release signature and archive checksums with the dedicated development public key; offline installation of all bundled wheels passed without package-index access. The development private key is outside the repository and is not a production key.
+- Built and started `lab-monitor-pilot-central-1`, `lab-monitor-pilot-node-linux-1`, `lab-monitor-pilot-node-mac-1`, and `lab-monitor-pilot-node-test-1`. All four report healthy. Host ports are bound only to loopback: central 8100, nodes 8201/8202/8203. Independent named volumes are `lab-monitor-pilot_central-data`, `lab-monitor-pilot_lab-linux-data`, `lab-monitor-pilot_lab-mac-data`, and `lab-monitor-pilot_lab-test-data`. Existing unrelated containers were not modified.
+- Provisioned three distinct node identities and node-to-central credentials. Central authenticated summary shows **3 laboratories, 3 connected nodes, 0 computers, 0 power events**. These are genuine running service/node records; no simulated computer or event records were created. The local dashboard URL is `http://127.0.0.1:8100/login`; retrieve the administrator token locally with the command in `docs/linux-pilot-preparation.md` rather than copying it into chat or documentation.
+- A real screenshot of the authenticated local dashboard is stored outside Git at `$XDG_DATA_HOME/lab-monitor/pilot-dashboard-local.png`. It shows three online laboratory nodes and zero registered computers/events. The dashboard is polling automatically; the already verified dashboard catalog revision refreshes newly registered devices after a node snapshot. New laboratory provisioning remains a central CLI/restart operation.
+- Removed `internal: true` from the pilot bridge network because it prevented Docker from publishing the configured host ports. Every published binding remains explicitly restricted to `127.0.0.1`.
+- No genuine agent heartbeat has been verified and no power state has been changed. A local device credential was generated for the first pilot UUID and remains in a restricted file. The 0.6.0 installation stopped with a private-home Python runtime; 0.6.1 recovery is documented and awaits explicit privileged-install approval.
+
+## Phase 7A.1 runtime recovery and installer fix
+
+- The first local install exposed that the venv interpreter symlink resolved into the administrator's uv Python tree under a private home directory. The service account could not traverse it. Existing `/var/lib/lab-monitor` data and the enrolled credential were preserved; no permission was loosened. The paused installer was canceled before any further system operation.
+- Linux installers now prefer the verified bundle's Python 3.12 runtime and copy it to root-managed `/opt/lab-monitor/runtime/`. They fall back only to `/usr/bin/python3.12`, recreate the app venv using that trusted location, and verify runtime imports and CLI execution as `lab-monitor` before writing config or registering the service. The installer checks the resulting UUID against an explicitly enrolled UUID and refuses service registration on mismatch.
+- Interactive and unattended paths now forward `LAB_MONITOR_DEVICE_ID` through the privileged boundary to system `config init`. Release bundles choose their bundled Python for the temporary installer UI, so target systems need no separately installed Python when the runtime is included.
+- Linux release 0.6.1 was built outside Git and verified with the Phase 7A.1 development Ed25519 key. It contains the relocatable Python 3.12.16 x86_64 runtime and regular-file-only archive entries (the safe extractor rejects symlinks). Relocation execution, SSL/venv imports, offline wheel installation, agent imports, and `lab-monitor --version` passed. Its 73,554,147-byte archive SHA-256 is `3a05063632b04b591998db86edf4b0c3791fdf321c06e0223c117ddc82a44cf2`.
+- Tests: **77 passed**, 26 existing third-party deprecation warnings. Tests include private-home traversal denial, root-managed runtime accessibility model, UUID forwarding, and installer script checks. A host-specific test fixture was isolated from `/var/lib/lab-monitor` after the partial native install made it inaccessible to the development user; no assertions were weakened.
+- Native venv recreation, `runuser` execution, service registration/start, actual heartbeat, and event synchronization are still pending. User explicitly withheld approval for privileged recovery in this request. Recovery instructions use the already enrolled device ID and existing mode-0600 credential file; no new credential is required. Linux distro/runtime, logind shutdown/cancellation, Windows and macOS native gates, Docker volume lifecycle, production signing, and CAI deployment remain open.
 
 ## Goal
 

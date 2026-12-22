@@ -24,6 +24,15 @@ Central uses loopback port 8100 and UID 10002. The nodes each have their own nam
 
 The `pilot-secrets/` mounts below are runtime provisioning files, not application history. Create them with mode 0700 and files with mode 0600; assign directory ownership to the relevant container UID (`10002`, `10011`, `10012`, or `10013`). Each node receives only its own secret directory. The central admin token stays central-only. Remove one-time node enrollment-token copies from the central staging directory after secure transfer; nodes retain token hashes. Keep a separately protected backup of credentials and all persistent volumes. Do not run `down -v`.
 
+The local development setup completed on the Ubuntu development host has the central dashboard at `http://127.0.0.1:8100/login`, with node health URLs at `http://127.0.0.1:8201/health`, `:8202/health`, and `:8203/health`. All ports are loopback-only. To read the central administrator credential directly into a local terminal, run:
+
+```sh
+cd /path/to/LabMonitor
+docker compose -p lab-monitor-pilot -f infrastructure/compose.pilot.yaml exec central cat /run/provisioning/central-admin.token
+```
+
+Do not paste this output into logs, chat, screenshots, or a terminal transcript. The genuine dashboard screenshot is stored outside the repository at `$XDG_DATA_HOME/lab-monitor/pilot-dashboard-local.png`; it contains no registered computer or event sample data. Development credentials and volumes are local-only and are ignored by Git.
+
 ## Provisioning commands
 
 Run these on an approved Docker host after staging the project and creating the restricted secret directories. Do not put token contents in shell commands. The CLI writes freshly generated credentials to files.
@@ -79,40 +88,43 @@ Open the dashboard at `https://admin-lab.cai-server.site/login` only after appro
 
 ## Enroll one Ubuntu pilot computer
 
-First verify the host-to-node route and TLS certificate from the actual Ubuntu computer:
+For a fresh local pilot enrollment, use the development-signed 0.6.1 bundle at `$XDG_DATA_HOME/lab-monitor/pilot-releases/0.6.1/lab-monitor-0.6.1-linux-x64.tar.gz`; its matching development public key is under `$XDG_CONFIG_HOME/lab-monitor-dev-signing/`. The archive SHA-256 is `3a05063632b04b591998db86edf4b0c3791fdf321c06e0223c117ddc82a44cf2`. It includes the runtime and wheelhouse. The corresponding private key is outside the repository and must never be distributed. For the already-enrolled current host, use the recovery section of `docs/linux-installation.md` instead of starting a new enrollment.
+
+This local development node uses explicitly permitted loopback HTTP, not production transport. Production must use HTTPS. For the first local agent, keep the installer open and launch it with:
 
 ```sh
-curl --fail --silent --show-error https://node-linux.cai-server.site/health
+PILOT_RELEASE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/lab-monitor/pilot-releases/0.6.1"
+PILOT_EXTRACT_DIR="$(mktemp -d "${TMPDIR:-/tmp}/lab-monitor-pilot.XXXXXX")"
+python3 scripts/verify_release.py --directory "$PILOT_RELEASE_DIR" --trusted-key "${XDG_CONFIG_HOME:-$HOME/.config}/lab-monitor-dev-signing/phase7a1-dev-public.pem"
+.venv/bin/python -c 'import sys; from pathlib import Path; from installer.release import safe_extract; safe_extract(Path(sys.argv[1]), Path(sys.argv[2]))' \
+  "$PILOT_RELEASE_DIR/lab-monitor-0.6.1-linux-x64.tar.gz" "$PILOT_EXTRACT_DIR"
+sh "$PILOT_EXTRACT_DIR/lab-monitor-0.6.1/install.sh"
 ```
 
-The genuine installation must use a reviewed, integrity-verified local development release bundle; the production signing key is not provisioned and no new release is authorized here. Once that bundle and its trusted development verification key are approved and transferred, verify before extraction or execution, then launch its interactive installer:
+The extracted path is temporary and specific to this development session. If it has expired, verify the archive first and extract it to a private temporary directory. Do not use this local HTTP configuration for a remote host.
 
-```sh
-RELEASE_DIR=/secure/path/to/verified-release
-VERIFY_KEY=/secure/path/to/approved-development-release-public.pem
-VERSION=<APPROVED_VERSION>
-python3 scripts/verify_release.py --directory "$RELEASE_DIR" --trusted-key "$VERIFY_KEY"
-tar -xzf "$RELEASE_DIR/lab-monitor-$VERSION-linux-x64.tar.gz" -C /tmp
-sh "/tmp/lab-monitor-$VERSION/install.sh"
-```
-
-Enter `LAB-LINUX` and `https://node-linux.cai-server.site`. The installer generates or retrieves the stable UUID before credentials are issued. Keep the installer open while an administrator provisions that UUID on the node and securely transfers the resulting device credential; do not exit and relaunch, which would generate a new UUID on a fresh install. Record the UUID without copying credential content.
+The installer should be configured for `LAB-LINUX` and `http://127.0.0.1:8201`. It generates a stable UUID before credentials are issued and waits for the credential file. While it is waiting, use another terminal. Record the UUID displayed by the installer and substitute it below. This provisioning step is not installation and is safe to perform before approving the host service install:
 
 On the approved Docker host, with the test node stopped to release its single-writer lock:
 
 ```sh
-cd /path/to/LabMonitor/infrastructure
-docker compose -f compose.pilot.yaml stop node-linux
-docker compose -f compose.pilot.yaml run --rm node-linux lab-monitor-node --data-dir /data add-device --device-id <DEVICE_UUID_FROM_INSTALLER> --token-file /run/provisioning/device-<DEVICE_UUID>.token
+cd /path/to/LabMonitor
+DEVICE_UUID=<UUID_SHOWN_BY_INSTALLER>
+docker compose -p lab-monitor-pilot -f infrastructure/compose.pilot.yaml stop node-linux
+docker compose -p lab-monitor-pilot -f infrastructure/compose.pilot.yaml run --rm node-linux lab-monitor-node --data-dir /data add-device --device-id "$DEVICE_UUID" --token-file "/run/provisioning/device-$DEVICE_UUID.token"
+install -d -m 700 "$HOME/.config/lab-monitor/credentials"
+docker cp "lab-monitor-pilot-node-linux-1:/run/provisioning/device-$DEVICE_UUID.token" "$HOME/.config/lab-monitor/credentials/$DEVICE_UUID"
+chmod 600 "$HOME/.config/lab-monitor/credentials/$DEVICE_UUID"
+docker compose -p lab-monitor-pilot -f infrastructure/compose.pilot.yaml up -d node-linux
 ```
 
-Securely transfer that file to the pilot Ubuntu computer's installer credential-file prompt. Do not paste its contents into a terminal, chat, URL, or command argument. Remove the issued plaintext copy from the node staging directory after verifying that the restricted agent credential file is installed. Start the node again:
+Select the credential path in the open installer: `$HOME/.config/lab-monitor/credentials/$DEVICE_UUID`. Do not print or paste the credential value. The CLI token file is an enrollment secret; after the agent installer has safely copied it into its restricted config, remove the staging copy from the node’s mounted provisioning directory with an administrator-controlled secure procedure. Do not stop/restart or change this machine until the user has approved the privileged install step. If you cancel before installation, keep the UUID and credential safely or explicitly revoke/re-provision it; do not assume a fresh UUID will match.
 
 ```sh
-docker compose -f compose.pilot.yaml up -d node-linux
+docker compose -p lab-monitor-pilot -f infrastructure/compose.pilot.yaml ps
 ```
 
-Complete the installer connection check and installation during the approved window. On the computer, verify:
+After explicit approval, complete the installer’s connection check and installation during the approved window. On the computer, verify:
 
 ```sh
 sudo systemctl is-active lab-monitor.service
@@ -121,7 +133,7 @@ sudo runuser -u lab-monitor -- /opt/lab-monitor/venv/bin/lab-monitor --data-dir 
 sudo cat /var/lib/lab-monitor/heartbeat-state.json
 ```
 
-`heartbeat-state.json` is written only after a genuine heartbeat acknowledgment by the running agent. `test` performs non-mutating checks and reports this separate acknowledgment. On the central host, after a fresh node snapshot, confirm `LAB-LINUX`, the device UUID, `ONLINE`, actual hostname, and a real startup event in the authenticated dashboard. Save a screenshot only after this verification; none is available yet.
+`heartbeat-state.json` is written only after a genuine heartbeat acknowledgment by the running agent. `test` performs non-mutating checks and reports this separate acknowledgment. On central, after a fresh node snapshot, confirm `LAB-LINUX`, the device UUID, `ONLINE`, actual hostname, and a real startup event in the authenticated dashboard. The current dashboard screenshot is only a setup-state image (three genuine nodes, no computers); it is not evidence of an agent connection.
 
 ## Native pilot test gate
 
@@ -138,6 +150,10 @@ Use a disposable or explicitly approved Ubuntu pilot. Do not perform these steps
 
 Windows installer and macOS shutdown support remain unvalidated. Do not enroll or deploy either platform broadly. Signing keys/releases remain governed by `docs/release-signing.md`.
 
+## Recovery after a private Python runtime was installed
+
+The 0.6.0 pilot run created a venv whose Python symlink pointed into an administrator's private uv directory. Do not loosen home permissions. Release 0.6.1 includes a relocatable Python runtime, installs it under `/opt/lab-monitor/runtime/`, and checks the runtime and application CLI as the service account before registering the service. For this already-enrolled host, use the recovery command in `docs/linux-installation.md` with the existing UUID and credential file. It does not reprovision the node or remove `/var/lib/lab-monitor`. The command is prepared but has not been executed pending approval for privileged recovery.
+
 ## Remaining infrastructure and approval gates
 
 - Confirm ownership and approval for the CAI server and pilot Ubuntu host; provide a reviewed local Linux bundle and its verification key.
@@ -145,4 +161,4 @@ Windows installer and macOS shutdown support remain unvalidated. Do not enroll o
 - Test DNS, routing, firewall and client reachability from all three laboratory networks. Do not infer Mac/Windows lab connectivity from the CAI Linux lab.
 - Restrict and back up four data volumes and per-service secret paths. Verify container UID ownership and persistence across safe container recreation; do not delete volumes.
 - Current central CLI lab registration requires central stop/restart. Current node device registration requires node stop/restart. The dashboard automatically refreshes device catalog changes after node snapshots; laboratory registration is visible after central restart/reload. A future authenticated central lab mutation API needs a separate scope review.
-- The native Linux installation/power sequence above is pending. The local 0.5.1 bundle visible in this checkout is an untracked development artifact whose manifest points at loopback; it is not deployable on CAI. Obtain and verify a reviewed local development bundle before proceeding. This document prepares the test; it does not authorize privileged install, service changes, reboot, shutdown, public exposure, or CAI deployment.
+- The native Linux installation/power sequence above is pending. The 0.6.0 development bundle and key paths recorded here are local to the current development host and not deployable on CAI. This document prepares the test; it does not authorize privileged install, service changes, reboot, shutdown, public exposure, or CAI deployment.

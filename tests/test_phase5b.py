@@ -124,9 +124,69 @@ def test_unattended_offline_dry_run_and_redaction(tmp_path: Path, monkeypatch, c
     monkeypatch.setenv('LAB_MONITOR_LAB_ID','LAB-01')
     monkeypatch.setenv('LAB_MONITOR_NODE_URL','http://127.0.0.1:9')
     monkeypatch.setenv('LAB_MONITOR_CREDENTIAL_SOURCE',str(credential))
+    monkeypatch.setattr('installer.cli.paths',lambda:(tmp_path/'data',tmp_path/'app'))
+    enrolled_id='00000000-0000-4000-8000-000000000111'
+    monkeypatch.setenv('LAB_MONITOR_DEVICE_ID',enrolled_id)
     assert workflow(bundle,unattended=True,dry_run=True)==0
     output=capsys.readouterr().out
-    assert 'Dry run' in output and 'super-secret-device-value' not in output
+    assert 'Dry run' in output and enrolled_id in output and 'super-secret-device-value' not in output
+
+
+def test_interactive_plan_forwards_pre_enrolled_uuid(tmp_path: Path, monkeypatch):
+    import installer.core as core
+    bundle=tmp_path/'bundle'; bundle.mkdir()
+    (bundle/'release-info.json').write_text('{"version":"0.6.1"}')
+    credential=tmp_path/'credential'; credential.write_text('token')
+    device_id='00000000-0000-4000-8000-000000000111'
+    plan=make_plan(bundle,lab='LAB-LINUX',url='http://127.0.0.1:8201',credential=credential,
+                   name='pilot-host',device_id=device_id,directory=tmp_path/'data')
+    captured={}
+    class Process:
+        stdout=iter(())
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def wait(self): return 0
+    def fake_popen(command, *, env, **kwargs):
+        captured['command']=command; captured['env']=env
+        return Process()
+    monkeypatch.setattr(core.subprocess,'Popen',fake_popen)
+    monkeypatch.setattr(core.os,'geteuid',lambda:0)
+    core.install(plan)
+    assert captured['env']['LAB_MONITOR_DEVICE_ID']==device_id
+    assert captured['env']['LAB_MONITOR_CREDENTIAL_SOURCE']==str(credential)
+
+
+def test_service_account_cannot_traverse_home_runtime(tmp_path: Path):
+    from installer.runtime import executable_accessible_as
+    home=tmp_path/'home'; private=home/'.local'/'share'/'uv'/'python'
+    private.mkdir(parents=True)
+    executable=private/'python3.12'; executable.write_text('#!/bin/sh\n')
+    executable.chmod(0o755)
+    home.chmod(0o750); (home/'.local').chmod(0o700); (home/'.local'/'share').chmod(0o700)
+    assert not executable_accessible_as(executable,uid=31001,gids={31001},boundary=home)
+
+
+def test_root_managed_runtime_is_accessible_to_service_account(tmp_path: Path):
+    from installer.runtime import executable_accessible_as
+    runtime=tmp_path/'opt'/'lab-monitor'/'runtime'/'bin'/'python3.12'
+    runtime.parent.mkdir(parents=True)
+    runtime.write_text('#!/bin/sh\n')
+    runtime.chmod(0o755)
+    for directory in (tmp_path,tmp_path/'opt',tmp_path/'opt'/'lab-monitor',runtime.parent): directory.chmod(0o755)
+    assert executable_accessible_as(runtime,uid=31001,gids={31001},boundary=tmp_path)
+
+
+def test_linux_installer_forwards_uuid_and_checks_runtime_before_service():
+    script=ROOT/'installers/linux/install.sh'
+    syntax=subprocess.run(['bash','-n',str(script)],capture_output=True,text=True)
+    assert syntax.returncode==0,syntax.stderr
+    text=script.read_text()
+    assert 'LAB_MONITOR_DEVICE_ID' in text and 'INIT_ARGS+=(--device-id "$DEVICE_ID")' in text
+    assert 'RUNTIME_CHECK="$SCRIPT_DIR/runtime/bin/python3.12"' in text
+    assert 'RUNTIME=/opt/lab-monitor/runtime/bin/python3.12' in text
+    assert 'runuser -u lab-monitor -- "$RUNTIME"' in text
+    assert 'venv --clear' in text
+    assert 'Validating application as service account' in text
 
 
 def test_public_download_config_is_static_only():
