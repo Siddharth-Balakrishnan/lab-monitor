@@ -2,7 +2,7 @@
 
 Lab Monitor is a file-based laboratory computer monitor. Each computer records power-session events in local JSONL, sends them to its laboratory heartbeat node when reachable, and sends periodic heartbeats for live availability. Laboratory nodes forward records and status to a central FastAPI dashboard.
 
-**Current status:** Phases 0–6 portable implementations are present. One native Ubuntu 0.6.1 pilot agent is installed and has synchronized a genuine heartbeat and startup event to the local pilot dashboard. Native shutdown and broader release validation remain open; see `PROJECT_CONTEXT.md` and `docs/roadmap-and-testing.md`.
+**Current status:** Phases 0–6 portable implementations are present. One Ubuntu 0.6.1 pilot has passed native service restart, node outage/recovery, reboot, and offline normal shutdown/power-on synchronization checks. This validates only the reported personal Ubuntu host and does not close Linux cancellation, unexpected power-loss, production TLS, or lifecycle gates. See `PROJECT_CONTEXT.md` and [Linux pilot validation](docs/linux-pilot-validation.md).
 
 Phase 7A.1 provides a three-laboratory local Docker topology and one-Ubuntu-computer pilot. See [Linux pilot preparation](docs/linux-pilot-preparation.md). The local pilot is not a college-wide deployment. No CAI deployment has been made.
 
@@ -13,6 +13,7 @@ Phase 7A.1 provides a three-laboratory local Docker topology and one-Ubuntu-comp
 - [Platform power-event approach](docs/platform-power-events.md)
 - [Roadmap and test strategy](docs/roadmap-and-testing.md)
 - [Linux installation and manual validation](docs/linux-manual-testing.md)
+- [Native Ubuntu pilot validation](docs/linux-pilot-validation.md)
 - [Heartbeat node operations and API](docs/node-operations.md)
 - [Central server operations and API](docs/central-operations.md)
 

@@ -133,7 +133,7 @@ sudo runuser -u lab-monitor -- /opt/lab-monitor/venv/bin/lab-monitor --data-dir 
 sudo cat /var/lib/lab-monitor/heartbeat-state.json
 ```
 
-`heartbeat-state.json` is written only after a genuine heartbeat acknowledgment by the running agent. `test` performs non-mutating checks and reports this separate acknowledgment. On central, after a fresh node snapshot, confirm `LAB-LINUX`, the device UUID, `ONLINE`, actual hostname, and a real startup event in the authenticated dashboard. The current dashboard screenshot is only a setup-state image (three genuine nodes, no computers); it is not evidence of an agent connection.
+`heartbeat-state.json` is written only after a genuine heartbeat acknowledgment by the running agent. `test` performs non-mutating checks and reports this separate acknowledgment. The 0.6.1 Ubuntu pilot later produced a genuine heartbeat and startup event visible in the authenticated dashboard; its service restart, node outage/recovery, reboot, and offline normal shutdown/power-on results are recorded in [native pilot validation](linux-pilot-validation.md). Screenshots and raw machine identity/history remain outside the public repository.
 
 ## Native pilot test gate
 
@@ -152,7 +152,7 @@ Windows installer and macOS shutdown support remain unvalidated. Do not enroll o
 
 ## Recovery after a private Python runtime was installed
 
-The 0.6.0 pilot run created a venv whose Python symlink pointed into an administrator's private uv directory. Do not loosen home permissions. Release 0.6.1 includes a relocatable Python runtime, installs it under `/opt/lab-monitor/runtime/`, and checks the runtime and application CLI as the service account before registering the service. For this already-enrolled host, use the recovery command in `docs/linux-installation.md` with the existing UUID and credential file. It does not reprovision the node or remove `/var/lib/lab-monitor`. The command is prepared but has not been executed pending approval for privileged recovery.
+The 0.6.0 pilot run created a venv whose Python symlink pointed into an administrator's private uv directory. Do not loosen home permissions. Release 0.6.1 includes a relocatable Python runtime, installs it under `/opt/lab-monitor/runtime/`, and checks the runtime and application CLI as the service account before registering the service. The user confirmed recovery on this already-enrolled host with its existing UUID and credential; the node was not reprovisioned and `/var/lib/lab-monitor` was preserved. Version 0.6.2 is prepared for an approved lifecycle test; exact backup, upgrade, rollback, and uninstall/reinstall commands are in `linux-pilot-validation.md`.
 
 ## Remaining infrastructure and approval gates
 
@@ -161,4 +161,4 @@ The 0.6.0 pilot run created a venv whose Python symlink pointed into an administ
 - Test DNS, routing, firewall and client reachability from all three laboratory networks. Do not infer Mac/Windows lab connectivity from the CAI Linux lab.
 - Restrict and back up four data volumes and per-service secret paths. Verify container UID ownership and persistence across safe container recreation; do not delete volumes.
 - Current central CLI lab registration requires central stop/restart. Current node device registration requires node stop/restart. The dashboard automatically refreshes device catalog changes after node snapshots; laboratory registration is visible after central restart/reload. A future authenticated central lab mutation API needs a separate scope review.
-- The native Linux installation/power sequence above is pending. The 0.6.0 development bundle and key paths recorded here are local to the current development host and not deployable on CAI. This document prepares the test; it does not authorize privileged install, service changes, reboot, shutdown, public exposure, or CAI deployment.
+- The native Ubuntu 0.6.1 install and described power/synchronization checks were subsequently completed on the personal pilot host, as detailed in `linux-pilot-validation.md`. Upgrade, uninstall/reinstall, shutdown cancellation, unexpected power loss, production TLS, other Linux versions, public exposure, and CAI deployment remain unvalidated or unapproved.

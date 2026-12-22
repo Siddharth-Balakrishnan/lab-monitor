@@ -42,9 +42,9 @@ Prototype a system-context shutdown signal first. Implement macOS boot identity 
 
 Tests: native Intel macOS boot without login, shutdown/restart, sleep/wake, launchd restart, offline behavior, persistence, install/upgrade/uninstall, and package validation. Linux tests do not satisfy this gate.
 
-## Phase 7A.1 — native Linux validation
+## Phase 7A.1 — native Linux validation (pilot partly passed; lifecycle pending)
 
-On disposable supported Ubuntu/Debian systems, validate fresh install, upgrade, uninstall with data retention, systemd startup, service restart, genuine shutdown/restart notification, bounded shutdown sync, cancellation after logind `PrepareForShutdown(true)`, offline operation, and reconnection. Record OS/kernel versions and observed events. Do not use the development host for power tests.
+One Ubuntu x86_64 0.6.1 pilot has user-reported native evidence for install/service startup, service restart without event changes, node outage/recovery, real reboot, and offline normal shutdown/power-on followed by successful asynchronous event recovery. The user-reported and read-only node/central verification is recorded in `linux-pilot-validation.md`; 0.6.2 is a local development-signed artifact prepared for the upgrade path. Still pending: authorized upgrade and uninstall/reinstall data-preservation tests, direct agent-to-node-to-central comparison from the restricted local agent store, cancelled `PrepareForShutdown(true)` behavior, unexpected power-loss recovery, production TLS, and validation on other declared Linux releases. These outstanding checks must not be represented as passed from portable tests. Do not use this evidence to infer Windows/macOS support or broader lab rollout.
 
 ## Phase 7A.2 — native Windows build and validation
 
