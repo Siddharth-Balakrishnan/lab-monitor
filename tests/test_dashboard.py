@@ -1,6 +1,7 @@
 """Browser dashboard behavior against isolated central file repositories."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -240,3 +241,53 @@ def test_refresh_uses_utc_api_and_templates_have_live_timestamp_hooks(dashboard)
     assert "hourCycle: 'h23'" in javascript
     assert "formatTimestamp(data.refreshed_at)" in javascript
     assert "[data-device-heartbeat]" in javascript and "[data-node-heartbeat]" in javascript
+
+
+def test_timestamp_column_tooltips_cover_all_dashboard_tables(dashboard):
+    client, store, admin, _ = dashboard
+    device = event(store, stamp="2026-12-22T08:05:06Z")
+    snapshot(store, device["device_id"])
+    assert login(client, admin).status_code == 303
+
+    pages = {
+        "/": ("Recorded time",),
+        "/laboratories/LAB-01": ("Last startup", "Last shutdown notification"),
+        "/computers": ("Last startup", "Last shutdown notification", "Last heartbeat"),
+        "/events": ("Timestamp",),
+    }
+    for route, headings in pages.items():
+        html = client.get(route).text
+        assert "24-hour format · Asia/Kolkata" in html
+        assert 'class="timestamp-help"' in html
+        assert 'aria-describedby="tip-' in html
+        for heading in headings:
+            assert heading in html
+        assert "DD/MM/YYYY HH:mm:ss" in html
+
+
+def test_timestamp_tooltip_uses_configured_presentation_timezone(dashboard):
+    client, store, admin, _ = dashboard
+    device = event(store)
+    snapshot(store, device["device_id"])
+    config_path = store.directory / "config.json"
+    config = json.loads(config_path.read_text())
+    config["dashboard_timezone"] = "Pacific/Auckland"
+    config_path.write_text(json.dumps(config))
+    client = TestClient(create_app(store.directory, store=store))
+    assert login(client, admin).status_code == 303
+
+    html = client.get("/computers").text
+    assert "24-hour format · Pacific/Auckland" in html
+    assert "24-hour format · Asia/Kolkata" not in html
+
+
+def test_timestamp_tooltip_styles_support_pointer_keyboard_and_themes():
+    assets = Path(__file__).resolve().parents[1] / "central_server/dashboard_assets/static"
+    css = (assets / "dashboard.css").read_text()
+    javascript = (assets / "dashboard.js").read_text()
+    assert ".timestamp-help:not([data-dismissed=\"true\"]):hover" in css
+    assert ".timestamp-help:not([data-dismissed=\"true\"]):focus-visible" in css
+    assert '.timestamp-help[aria-expanded="true"]' in css
+    assert "var(--surface)" in css and "var(--ink)" in css
+    assert "button.addEventListener('click'" in javascript
+    assert "event.key === 'Escape'" in javascript

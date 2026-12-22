@@ -15,6 +15,47 @@
   const themeButton = document.getElementById('theme-button');
   try { root.dataset.theme = localStorage.getItem('lab-monitor-theme') === 'dark' ? 'dark' : 'light'; } catch (_) {}
   themeButton?.addEventListener('click', () => { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('lab-monitor-theme', root.dataset.theme); } catch (_) {} });
+  const timestampHints = [...document.querySelectorAll('.timestamp-help')];
+  function placeTimestampHint(button) {
+    const tooltip = document.getElementById(button.getAttribute('aria-describedby'));
+    if (!tooltip) return;
+    const rect = button.getBoundingClientRect();
+    const width = tooltip.offsetWidth;
+    const left = Math.max(12, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - 12));
+    tooltip.style.left = `${left}px`;
+    const above = rect.top - tooltip.offsetHeight - 7;
+    tooltip.style.top = `${above >= 8 ? above : Math.min(rect.bottom + 7, window.innerHeight - tooltip.offsetHeight - 12)}px`;
+  }
+  function closeTimestampHints(except) {
+    timestampHints.forEach(button => {
+      if (button !== except) button.setAttribute('aria-expanded', 'false');
+    });
+  }
+  timestampHints.forEach(button => {
+    button.addEventListener('pointerenter', () => { delete button.dataset.dismissed; placeTimestampHint(button); });
+    button.addEventListener('focus', () => { delete button.dataset.dismissed; placeTimestampHint(button); });
+    button.addEventListener('click', () => {
+      delete button.dataset.dismissed;
+      const opening = button.getAttribute('aria-expanded') !== 'true';
+      closeTimestampHints(button);
+      button.setAttribute('aria-expanded', String(opening));
+      if (opening) placeTimestampHint(button);
+    });
+  });
+  document.addEventListener('click', event => {
+    if (!event.target.closest('.timestamp-heading')) closeTimestampHints();
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      closeTimestampHints();
+      if (document.activeElement?.classList.contains('timestamp-help')) {
+        document.activeElement.dataset.dismissed = 'true';
+        document.activeElement.blur();
+      }
+    }
+  });
+  window.addEventListener('resize', () => timestampHints.forEach(placeTimestampHint));
+  window.addEventListener('scroll', () => timestampHints.forEach(placeTimestampHint), true);
   const refreshButton = document.getElementById('refresh-button');
   const warning = document.getElementById('connection-warning');
   const last = document.getElementById('last-refresh');
