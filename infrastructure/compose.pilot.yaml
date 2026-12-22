@@ -1,0 +1,84 @@
+# Pilot preparation only. No service is published directly to the public network.
+# Host Nginx may proxy the loopback ports after separate deployment approval.
+services:
+  central:
+    build:
+      context: ..
+      dockerfile: infrastructure/central.Dockerfile
+    image: lab-monitor-central:pilot
+    ports:
+      - "127.0.0.1:8100:8100"
+    volumes:
+      - central-data:/data
+      - ./pilot-secrets/central:/run/provisioning:rw
+    networks: [pilot]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/health', timeout=2).read()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  node-linux:
+    build:
+      context: ..
+      dockerfile: infrastructure/node.Dockerfile
+      args: {LAB_MONITOR_UID: 10011}
+    image: lab-monitor-node-linux:pilot
+    ports: ["127.0.0.1:8201:8000"]
+    volumes:
+      - lab-linux-data:/data
+      - ./pilot-secrets/linux:/run/provisioning:rw
+    networks: [pilot]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  node-mac:
+    build:
+      context: ..
+      dockerfile: infrastructure/node.Dockerfile
+      args: {LAB_MONITOR_UID: 10012}
+    image: lab-monitor-node-mac:pilot
+    ports: ["127.0.0.1:8202:8000"]
+    volumes:
+      - lab-mac-data:/data
+      - ./pilot-secrets/mac:/run/provisioning:rw
+    networks: [pilot]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+  node-test:
+    build:
+      context: ..
+      dockerfile: infrastructure/node.Dockerfile
+      args: {LAB_MONITOR_UID: 10013}
+    image: lab-monitor-node-test:pilot
+    ports: ["127.0.0.1:8203:8000"]
+    volumes:
+      - lab-test-data:/data
+      - ./pilot-secrets/test:/run/provisioning:rw
+    networks: [pilot]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2).read()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+
+networks:
+  pilot:
+    internal: true
+
+volumes:
+  central-data:
+  lab-linux-data:
+  lab-mac-data:
+  lab-test-data:

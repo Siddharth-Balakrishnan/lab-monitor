@@ -28,6 +28,8 @@ docker compose up -d heartbeat-node
 
 Copy token files out through an administrator-only workflow, then remove plaintext copies from the node volume after securely storing them; the node retains only hashes in `credentials.json`. Compose uses `/health` for its health check. The image build and CLI smoke test passed; a containerized node service and persistent-volume lifecycle have not been exercised. A production deployment needs TLS, persistent volume backups, and node host permissions reviewed first.
 
+The three-node CAI pilot topology and independent provisioning commands are documented in `linux-pilot-preparation.md`. Since the node process locks its data directory, stop that node before `add-device` or `configure-central`, then start it again. The next status snapshot exposes newly registered devices to central. Do not share admin or device tokens across node instances.
+
 ## HTTP endpoints
 
 All POST bodies use JSON and `Authorization: Bearer <device-token>`. Only registered device IDs in this node's configured lab are accepted. The request body limit is 1 MiB and event batch limit is 100. Acknowledged event IDs mean JSONL append and `fsync` completed. A duplicate identical event ID is acknowledged again; a conflicting ID is rejected. A lost response can be safely retried.

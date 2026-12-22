@@ -1,6 +1,6 @@
 # Project context
 
-Status: Phase 6 Intel macOS portable implementation accepted on `feature/phase-6-macos-agent`. Final commit `5829242` is pushed to origin and the working tree is clean. Native macOS installation, shutdown feasibility, power behavior, and release validation remain outstanding. Phase 7 has not started.
+Status: Phase 7A.1 native Linux pilot preparation is underway on `feature/phase-7a1-linux-pilot-prep`, based on the verified Phase 6 checkpoint `320c38e`. Phase 6 portable work is accepted. No CAI deployment or real agent installation has occurred; waiting at native pilot approval gate.
 
 ## Phase 6 checkpoint
 
@@ -9,6 +9,14 @@ Status: Phase 6 Intel macOS portable implementation accepted on `feature/phase-6
 - Apple documents that `kIOMessageSystemWillPowerOff` is not delivered to user-space clients. No reliable LaunchDaemon shutdown indication or retrospective authoritative record was established. The adapter therefore never treats SIGTERM as shutdown and does not classify an unfinished previous session as unexpected without evidence. This is a release gate.
 - Final Linux suite result: **70 passed**, 26 third-party deprecation warnings. Both final GitHub Actions runs passed: `tests` at `50647362031` and `macOS Intel portable tests` at `50647362051`. The Intel runner read the native boot-session UUID and boot time, linted the LaunchDaemon plist, confirmed x86_64, and passed its portable tests (4 passed, 1 intentionally skipped). This CI did not install the LaunchDaemon or exercise real shutdown, restart, sleep, or power-loss behavior. Shell syntax, Python compilation, and wheel/sdist build passed. Installer xterm screenshots at 80/100/120 columns on dark/light backgrounds were regenerated from the original RIT image, with explicit simulated-demonstration labels. No service was installed or power event performed on the development host.
 - Carry forward Linux native systemd/upgrades and shutdown cancellation, Windows native EXE/Inno/SCM/Fast Startup, Docker volume lifecycle, production signing key, and CAI deployment gates.
+
+## Phase 7A.1 pilot preparation checkpoint
+
+- The baseline at `320c38e` was clean and both local/remote feature branch refs matched. Created `feature/phase-7a1-linux-pilot-prep` directly from that checkpoint without merging to main or merging another branch. Baseline suite before Phase 7A.1 changes: 70 passed, 26 existing dependency deprecation warnings. Current suite after dashboard catalog and real-ingestion tests: 73 passed, same 26 warnings. `docker compose -f infrastructure/compose.pilot.yaml config --quiet` passed; no image was built or started.
+- Dashboard reads only central file-backed store state; fresh store reports 0 labs/devices/events and no runtime demo seed path was found. Test fixtures are under pytest temporary directories. Catalog changes for devices are now returned during dashboard polling and trigger reload of the current URL. New central lab registration remains restart-required through the existing CLI.
+- Preparing four isolated containers: central, LAB-LINUX, LAB-MAC, LAB-TEST, each with separate persistent volumes; node containers use distinct UIDs. Host ports bind only to loopback for reviewed Nginx proxying. This config is not deployed.
+- Exact credential-separated provisioning and one Ubuntu pilot sequence are in `docs/linux-pilot-preparation.md`. No genuine agent has connected; therefore no real-data screenshot exists.
+- Native install, service verification, network isolation/recovery, reboot, shutdown, upgrade, and uninstall require approval for the specific pilot host and operations. No privileged action, network policy change, public exposure, or live server mutation was performed.
 
 ## Goal
 

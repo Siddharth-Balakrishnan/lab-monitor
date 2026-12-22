@@ -16,6 +16,10 @@
       if (response.status === 401) { window.location.assign('/login'); return; }
       if (!response.ok) throw new Error('refresh failed');
       const data = await response.json();
+      if (data.catalog_revision && root.dataset.catalogRevision && data.catalog_revision !== root.dataset.catalogRevision) {
+        window.location.reload();
+        return;
+      }
       document.querySelectorAll('[data-summary]').forEach(el => { const value = data.summary[el.dataset.summary]; if (value !== undefined) el.textContent = String(value); });
       const devices = new Map(data.devices.map(item => [item.device_id, item]));
       document.querySelectorAll('[data-device]').forEach(el => { const item = devices.get(el.dataset.device); if (!item) return; el.dataset.status = item.status; el.textContent = item.status; });

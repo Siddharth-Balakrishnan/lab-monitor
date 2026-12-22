@@ -53,7 +53,7 @@ def install_dashboard(app, store: CentralStore) -> None:
 
     def html(request: Request, name: str, **values) -> HTMLResponse:
         current = session(request)
-        body = templates.get_template(name).render(request=request, csrf=current.csrf, zone=zone_name, path=request.url.path, **values)
+        body = templates.get_template(name).render(request=request, csrf=current.csrf, zone=zone_name, path=request.url.path, catalog_revision=store.catalog_revision(), **values)
         return HTMLResponse(body, headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
 
     def all_devices(lab: str | None = None) -> list[dict]:
@@ -227,7 +227,7 @@ def install_dashboard(app, store: CentralStore) -> None:
     @router.get("/dashboard/refresh")
     def refresh(request: Request):
         session(request)
-        return JSONResponse({"summary": store.summary(), "laboratories": [store.lab(lab) for lab in sorted(store.labs)], "devices": [{"laboratory_id": row["laboratory_id"], "device_id": row["device_id"], "status": row["status"], "last_known_status": row.get("last_known_status"), "last_heartbeat_received_at": row.get("last_heartbeat_received_at")} for row in all_devices()], "refreshed_at": datetime.now(timezone.utc).isoformat()}, headers={"Cache-Control": "no-store"})
+        return JSONResponse({"summary": store.summary(), "laboratories": [store.lab(lab) for lab in sorted(store.labs)], "devices": [{"laboratory_id": row["laboratory_id"], "device_id": row["device_id"], "status": row["status"], "last_known_status": row.get("last_known_status"), "last_heartbeat_received_at": row.get("last_heartbeat_received_at")} for row in all_devices()], "catalog_revision": store.catalog_revision(), "refreshed_at": datetime.now(timezone.utc).isoformat()}, headers={"Cache-Control": "no-store"})
 
     app.include_router(router)
 

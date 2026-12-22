@@ -1,6 +1,6 @@
 # Lab Monitor agent guide
 
-Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before implementing a phase. Phase 6 portable implementation is accepted. Native macOS release approval remains blocked by shutdown feasibility and native validation. Do not begin Phase 7 without explicit user approval.
+Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before implementing a phase. Phase 6 portable implementation is accepted. Phase 7A.1 pilot preparation is approved; do not deploy or perform privileged native power tests without explicit approval. Native macOS release approval remains blocked by shutdown feasibility and native validation. Do not advance beyond the approved Phase 7A.1 scope without explicit approval.
 
 ## Invariants
 

@@ -97,6 +97,54 @@ def test_empty_pages_and_summary(dashboard):
     assert 'Laboratory &lt;One&gt;' in client.get('/laboratories').text
 
 
+def test_fresh_central_storage_has_no_seeded_records(tmp_path: Path):
+    directory = tmp_path / 'fresh-central'
+    admin_path = tmp_path / 'fresh-admin'
+    initialize(directory, admin_path)
+    store = CentralStore(directory)
+    client = TestClient(create_app(directory, store=store))
+    assert login(client, admin_path.read_text().strip()).status_code == 303
+    page = client.get('/')
+    assert 'No laboratories have been registered' in page.text
+    assert 'No power events have been recorded' in page.text
+    assert client.get('/dashboard/refresh').json()['summary'] == {
+        'laboratories': 0, 'nodes_online': 0, 'nodes_unreachable': 0,
+        'devices': 0, 'online': 0, 'shutdown': 0, 'unreachable': 0,
+        'unknown': 0, 'never_seen': 0,
+    }
+
+
+def test_dashboard_refresh_reports_live_catalog_changes(dashboard):
+    client, store, admin, _ = dashboard
+    assert login(client, admin).status_code == 303
+    page = client.get('/')
+    initial = client.get('/dashboard/refresh').json()['catalog_revision']
+    assert f'data-catalog-revision="{initial}"' in page.text
+    registered = event(store, name='actual-ingestion-test')
+    response = client.get('/dashboard/refresh').json()
+    assert response['catalog_revision'] != initial
+    assert response['summary']['devices'] == 1
+    assert registered['device_id'] in {row['device_id'] for row in response['devices']}
+
+
+def test_authenticated_node_event_ingestion_appears_in_dashboard(dashboard):
+    client, store, admin, node_token = dashboard
+    node_id = store.labs['LAB-01']['node_id']
+    item = new_event(device_id=str(uuid4()), laboratory_id='LAB-01', system_hostname='pilot-real-host',
+        display_name='Pilot computer', operating_system='linux', power_session_id='linux:test-boot',
+        event_type='startup', event_timestamp=utc_now(), timestamp_source='os_boot_time')
+    ingest = client.post('/api/v1/nodes/events/batch', headers={'Authorization':'Bearer '+node_token}, json={
+        'schema_version':1, 'laboratory_id':'LAB-01', 'node_id':node_id, 'events':[item],
+    })
+    assert ingest.status_code == 200
+    assert login(client, admin).status_code == 303
+    response = client.get('/dashboard/refresh').json()
+    assert response['summary']['devices'] == 1
+    assert item['device_id'] in {row['device_id'] for row in response['devices']}
+    history = client.get('/events').text
+    assert 'Pilot computer' in history and 'Startup' in history
+
+
 def test_details_unknown_escaping_unexpected_and_exports(dashboard):
     client, store, admin, _ = dashboard
     device = str(uuid4())

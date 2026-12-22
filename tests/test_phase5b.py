@@ -79,7 +79,7 @@ def test_signature_checksum_and_safe_extract(tmp_path: Path):
 
 
 def test_git_excludes_machine_data(tmp_path: Path):
-    paths=['central-data/config.json','node-data/devices/abc/events/2026-12.jsonl','agent-data/credential','build/fake.exe','dist/fake.whl']
+    paths=['central-data/config.json','node-data/devices/abc/events/2026-12.jsonl','agent-data/credential','infrastructure/pilot-secrets/central/admin-token','build/fake.exe','dist/fake.whl']
     result=subprocess.run(['git','check-ignore','--stdin'],input='\n'.join(paths)+'\n',cwd=ROOT,text=True,capture_output=True,check=True)
     assert set(result.stdout.splitlines())==set(paths)
 

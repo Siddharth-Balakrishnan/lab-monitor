@@ -8,7 +8,7 @@ The dashboard runs inside the central FastAPI process on the same host and port 
 
 Event and API timestamps remain UTC. The presentation timezone is `dashboard_timezone` in central `config.json`, default `Asia/Kolkata`. Date filters convert the selected local start to inclusive UTC and the day after the selected local end to exclusive UTC. `unexpected_shutdown` shows discovery time, last known active time, and an unknown exact shutdown time. A normal shutdown is labeled as an OS notification rather than physical power-off.
 
-The browser polls `/dashboard/refresh` every 15 seconds and on manual request. It updates status badges, lab counts, and summary totals without reloading the page; no requests overlap. On failure, the last loaded data remains visible with a connection warning. Page filters and sort are retained. Historical event results and inventory membership are refreshed on page navigation or filter submission; polling updates displayed statuses and counts.
+The browser polls `/dashboard/refresh` every 15 seconds and on manual request. It updates status badges, lab counts, and summary totals without reloading the page; no requests overlap. A changed laboratory/device catalog revision triggers an automatic reload of the current URL so newly registered devices appear without manual refresh. A new central laboratory currently requires central CLI provisioning and service restart. On refresh failure, the last loaded data remains visible with a connection warning. Filters and sort are retained on catalog-triggered reload.
 
 ## Browser security
 

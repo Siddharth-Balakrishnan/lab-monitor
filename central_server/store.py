@@ -234,6 +234,12 @@ class CentralStore:
             devices = [self.device(lab, device) for lab in self.devices for device in self.devices[lab]]
             return {"laboratories": len(self.labs), "nodes_online": sum(self.node_online(lab) for lab in self.labs), "nodes_unreachable": sum(not self.node_online(lab) for lab in self.labs), "devices": len(devices), **{key.lower().replace(" ", "_"): sum(device["status"] == key for device in devices) for key in ("ONLINE", "SHUTDOWN", "UNREACHABLE", "UNKNOWN", "NEVER SEEN")}}
 
+    def catalog_revision(self) -> str:
+        """Stable change marker for browser views of lab/device membership."""
+        with self.lock:
+            catalog = "\n".join(f"{lab_id}/{device_id}" for lab_id in sorted(self.labs) for device_id in sorted(self.devices[lab_id]))
+            return hashlib.sha256(catalog.encode("utf-8")).hexdigest()[:16]
+
     def query_events(self, *, lab_id: str | None = None, device_id: str | None = None, name: str | None = None, operating_system: str | None = None, event_type: str | None = None, from_at: str | None = None, to_at: str | None = None, power_session_id: str | None = None) -> list[dict[str, Any]]:
         with self.lock:
             start = parse_utc(from_at) if from_at else None
