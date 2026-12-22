@@ -71,6 +71,12 @@ No database, activity surveillance, or uptime/utilization calculations. Git is a
 - Current status is derived from fresh node and device heartbeats plus the latest power session, never solely from history insertion order.
 - macOS native shutdown delivery remains a Phase 6 validation gate; see `docs/platform-power-events.md`.
 
+## Network architecture clarification
+
+- The college LAN is the primary path for agents to their lab heartbeat nodes and for nodes to central. Routine monitoring, enrollment, heartbeat, and synchronization must work without Internet access. No Tailscale, VPN, public tunnel, or public DNS dependency is part of Lab Monitor.
+- Public `lab.cai-server.site` is reserved for installer/release distribution; `admin-lab.cai-server.site` is for administrator dashboard access. They are not heartbeat endpoints. Internal node FQDNs and a trusted college CA are required for deployment; operators must allocate a stable server address (prefer a DHCP reservation) and validate DNS, TCP/443, TLS, VLAN routing, and client-isolation behavior from every actual client network.
+- The current personal pilot remains unchanged and loopback-only: central 8100, node ports 8201–8203, and the already-installed Ubuntu agent configuration. Prepared LAN Nginx templates are not installed. Windows and Mac node paths are templates only, not live or tested endpoints. No host interface, firewall, service, or container was changed for this clarification.
+
 ## Environment observed
 
 Workspace was empty before Phase 0. Development host: Ubuntu 26.04.1 LTS x86_64, Python 3.14.4, Docker Compose v5.8.1, uv 0.13.7. `uv sync --extra linux --extra test` installed an isolated Python 3.12.16 environment and pytest. Windows and macOS build/validation environments were not available.

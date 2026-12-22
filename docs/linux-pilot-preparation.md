@@ -157,7 +157,7 @@ The 0.6.0 pilot run created a venv whose Python symlink pointed into an administ
 ## Remaining infrastructure and approval gates
 
 - Confirm ownership and approval for the CAI server and pilot Ubuntu host; provide a reviewed local Linux bundle and its verification key.
-- Validate Nginx/TLS certificates and host loopback routing for all five names: `lab.cai-server.site`, `admin-lab.cai-server.site`, `node-linux.cai-server.site`, `node-mac.cai-server.site`, and `node-test.cai-server.site`.
+- For eventual LAN service, allocate a stable DHCP reservation/static address and college-managed internal DNS names for the three heartbeat endpoints. Validate trusted-CA HTTPS from each real lab/client network and check VLAN/client isolation; prepared templates are in `infrastructure/nginx/node-*.lan.conf.example`. Keep `lab.cai-server.site` for installer distribution and `admin-lab.cai-server.site` for dashboard access only. The current pilot remains loopback-only.
 - Test DNS, routing, firewall and client reachability from all three laboratory networks. Do not infer Mac/Windows lab connectivity from the CAI Linux lab.
 - Restrict and back up four data volumes and per-service secret paths. Verify container UID ownership and persistence across safe container recreation; do not delete volumes.
 - Current central CLI lab registration requires central stop/restart. Current node device registration requires node stop/restart. The dashboard automatically refreshes device catalog changes after node snapshots; laboratory registration is visible after central restart/reload. A future authenticated central lab mutation API needs a separate scope review.

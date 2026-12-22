@@ -1,0 +1,18 @@
+# Template only. Replace the bind address, internal DNS name, and certificate
+# paths with college-managed values before deployment. Never publish this host.
+server {
+    listen 192.0.2.10:443 ssl;
+    server_name node-test.lab.example.edu;
+    ssl_certificate /etc/ssl/certs/lab-monitor-node-test-fullchain.pem;
+    ssl_certificate_key /etc/ssl/private/lab-monitor-node-test.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 1m;
+    location / {
+        proxy_pass http://127.0.0.1:8203;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Authorization $http_authorization;
+        proxy_read_timeout 10s;
+    }
+}
