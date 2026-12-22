@@ -1,6 +1,6 @@
 # Development roadmap and validation strategy
 
-The phases below are sequential delivery gates. Phases 0 through 3 have been implemented; Phase 4 requires explicit approval. Every gate reports changed files, executed tests and results, limitations, approval decisions, and recommended next steps.
+The phases below are sequential delivery gates. Phases 0 through 6 portable implementation are complete. The Phase 7 work packages below are a roadmap only and require explicit user approval before work begins. Every gate reports changed files, executed tests and results, limitations, approval decisions, and recommended next steps.
 
 ## Phase 0 — foundation (complete)
 
@@ -42,9 +42,33 @@ Prototype a system-context shutdown signal first. Implement macOS boot identity 
 
 Tests: native Intel macOS boot without login, shutdown/restart, sleep/wake, launchd restart, offline behavior, persistence, install/upgrade/uninstall, and package validation. Linux tests do not satisfy this gate.
 
-## Phase 7 — deployment and reliability
+## Phase 7A.1 — native Linux validation
 
-Add Docker Compose for lab node and central with persistent volumes, health checks, scoped credentials, and CAI server deployment instructions. Run multi-machine/multi-lab and long-outage simulations. Gate: no data loss or duplicate history under interrupted upload/acknowledgment, node and central restarts, prolonged disconnection, and recovery. Review TLS, permissions, token rotation, backup/restore, bounded file growth for state/logs, and dashboard access. External deployment requires separate approval.
+On disposable supported Ubuntu/Debian systems, validate fresh install, upgrade, uninstall with data retention, systemd startup, service restart, genuine shutdown/restart notification, bounded shutdown sync, cancellation after logind `PrepareForShutdown(true)`, offline operation, and reconnection. Record OS/kernel versions and observed events. Do not use the development host for power tests.
+
+## Phase 7A.2 — native Windows build and validation
+
+Build x86-64 PyInstaller and Inno Setup artifacts on Windows. Validate SCM behavior, automatic startup before login, shutdown/preshutdown handling, Fast Startup enabled and disabled, sleep/hibernate, abrupt VM power loss, offline recovery, ACLs, upgrade, and uninstall. Do not claim support until native results pass.
+
+## Phase 7A.3 — native Intel macOS shutdown investigation
+
+Investigate an authoritative system-context shutdown/restart indication on disposable Intel macOS. Validate system LaunchDaemon stop, update, logout, sleep/wake, restart, shutdown, and abrupt power loss separately. Determine whether trustworthy retrospective records can recover an ended session. Do not fabricate shutdown events or change the event schema silently. Confirmed-shutdown support and any change in its requirements need a documented product decision.
+
+## Phase 7A.4 — Docker persistence and reliability validation
+
+Verify node and central persistent volumes through container recreation, restart, upgrades, and interrupted writes without destructive volume cleanup. Run prolonged network outage, restart, acknowledgment-loss, deduplication, and recovery checks. Confirm no historical loss or duplicate records.
+
+## Phase 7B — production signing and release preparation
+
+Provision and protect production signing credentials outside the repository. Verify trusted key distribution and rotation, reproducible Linux bundles, native Windows installer output, and macOS artifact eligibility only after 7A.3 passes. Ensure the stable manifest lists only validated artifacts. Test online and offline verification and document release rollback.
+
+## Phase 7C — CAI server deployment
+
+Prepare and review Nginx/TLS configuration for `lab.cai-server.site` and `admin-lab.cai-server.site`, static immutable release hosting, protected dashboard proxy, persistent central storage, health checks, backups, and atomic release promotion. Deployment, DNS, firewall, and public exposure each require explicit approval.
+
+## Phase 7D — pilot installation and rollout
+
+After the native and release gates pass, install on an approved disposable or pilot lab cohort. Verify enrollment, dashboards, historical export, offline resilience, upgrades, backup/restore, and removal while retaining logs. Expand in stages only after reviewing pilot evidence and obtaining approval.
 
 ## Test layers and evidence
 
@@ -58,7 +82,7 @@ Do not equate mocked shutdown callbacks with native shutdown validation. Preserv
 
 ## Design risks to resolve early
 
-- macOS LaunchDaemon has no established reliable user-space shutdown hook in this design. Phase 6 requires a feasibility prototype and possibly a product decision.
+- macOS user-space shutdown feasibility remains unresolved; Phase 7A.3 is a release gate. The current adapter does not infer shutdown from SIGTERM or classify an old session as unexpected without evidence.
 - Windows Fast Startup/hibernate may complicate a stable power-session identifier. Validate against the actual OS behavior before shipping.
 - `logind` can be absent or configured with a shorter delay window. Linux must degrade visibly and preserve history without false confirmations.
 - JSONL scanning and ID-index rebuild cost grows with history. Start with bounded batches and monthly files; measure before introducing derived indexes. Never replace source files with an index as historical authority.

@@ -1,13 +1,13 @@
 # Project context
 
-Status: Phase 6 Intel macOS portable implementation in progress on `feature/phase-6-macos-agent`; native macOS installation, power behavior, and release validation remain outstanding. Native Windows build and validation remain outstanding.
+Status: Phase 6 Intel macOS portable implementation accepted on `feature/phase-6-macos-agent`. Final commit `5829242` is pushed to origin and the working tree is clean. Native macOS installation, shutdown feasibility, power behavior, and release validation remain outstanding. Phase 7 has not started.
 
 ## Phase 6 checkpoint
 
 - Synced main to Phase 5B PR #1 merge; the 65-test baseline passed. PR #1 Python and Linux-package checks passed; CodeRabbit remained pending, with no failed or cancelled checks observed.
 - Added a macOS boot-session adapter, LaunchDaemon runtime, service diagnostics, native installer/uninstaller and plist, shared installer platform paths, Intel-only offline build preparation, and macOS bootstrap platform selection. Stable release metadata still advertises no macOS artifact.
 - Apple documents that `kIOMessageSystemWillPowerOff` is not delivered to user-space clients. No reliable LaunchDaemon shutdown indication or retrospective authoritative record was established. The adapter therefore never treats SIGTERM as shutdown and does not classify an unfinished previous session as unexpected without evidence. This is a release gate.
-- Portable tests reached 70 passed on Linux with 26 third-party warnings. Initial Intel macOS GitHub runner checks passed: 4 portable tests passed, 1 intentionally skipped, LaunchDaemon plist lint passed, and `uname -m` returned x86_64. A follow-up CI check is being added for the real boot identity read. Shell syntax, Python compilation, and wheel/sdist build passed. Installer xterm screenshots at 80/100/120 columns on dark/light backgrounds were regenerated from the original RIT image, with explicit simulated-demonstration labels. No service was installed or power event performed on the development host.
+- Final Linux suite result: **70 passed**, 26 third-party deprecation warnings. Both final GitHub Actions runs passed: `tests` at `50647362031` and `macOS Intel portable tests` at `50647362051`. The Intel runner read the native boot-session UUID and boot time, linted the LaunchDaemon plist, confirmed x86_64, and passed its portable tests (4 passed, 1 intentionally skipped). This CI did not install the LaunchDaemon or exercise real shutdown, restart, sleep, or power-loss behavior. Shell syntax, Python compilation, and wheel/sdist build passed. Installer xterm screenshots at 80/100/120 columns on dark/light backgrounds were regenerated from the original RIT image, with explicit simulated-demonstration labels. No service was installed or power event performed on the development host.
 - Carry forward Linux native systemd/upgrades and shutdown cancellation, Windows native EXE/Inno/SCM/Fast Startup, Docker volume lifecycle, production signing key, and CAI deployment gates.
 
 ## Goal
@@ -16,7 +16,7 @@ Record real power-session startup, confirmed shutdown, and inferred unexpected s
 
 ## Hard constraints
 
-No Git operations, database, activity surveillance, or uptime/utilization calculations. The agent operates offline and retains all original history. No external deployment without approval.
+No database, activity surveillance, or uptime/utilization calculations. Git is authorized for version control; credentials, machine config, historical events, and development data stay out of commits. The agent operates offline and retains all original history. No external deployment without approval.
 
 ## Architecture decisions
 
@@ -90,11 +90,11 @@ Baseline 31 tests passed. Expanded suite: 41 passed on isolated Python 3.12.16, 
 
 ## Next gate
 
-Review Phase 5 portable implementation and complete native Windows build/power/install validation before any production-readiness claim. Phase 6 macOS work requires separate approval.
+Phase 6 portable implementation is accepted. Native validation and release gates are tracked in `docs/roadmap-and-testing.md`; Phase 7 work requires explicit approval.
 
 ## Phase 5B release and installer work
 
-- User authorized Git and explicitly chose the existing **public** `Siddharth-Balakrishnan/lab-monitor` repository after initially requesting private. Initial Phase 5A baseline commit `9166a55` was reviewed for records/secrets and pushed to `main`; Phase 5B is on `feature/phase-5b-installer-distribution`. No force push or merge.
+- User authorized Git and explicitly chose the existing **public** `Siddharth-Balakrishnan/lab-monitor` repository after initially requesting private. Initial Phase 5A baseline commit `9166a55` was reviewed for records/secrets and pushed to `main`; Phase 5B was merged through PR #1. Phase 6 commits are on `feature/phase-6-macos-agent`; no force push or merge.
 - Added POSIX signed bootstrap, immutable versioned Linux bundle builder, offline wheelhouse, Ed25519 manifest/artifact verification, shared Rich/Questionary installer, RIT logo converted from the supplied JPEG into pre-rendered terminal ANSI variants, GitHub Actions CI/build workflows, and Nginx examples for future domain split.
 - Development-signed Linux 0.5.1 bundle (3,668,219 bytes) built with a private key outside the repository. Offline Python 3.12 wheel installation with `--no-index`, Ed25519 verification, and a local HTTP curl-to-sh unattended dry run passed. The expanded test suite passed 65/65 on Python 3.12 Linux; existing 58 tests remain passing. No privileged system install or CAI deployment was performed.
 - Terminal screenshots under `docs/installer-*.png` are actual xterm captures of clearly marked simulated demonstrations at 80/100/120 columns on dark/light backgrounds. Native Windows packaging, Inno compilation, Windows power behavior, Linux systemd install/upgrade, logind cancellation, Docker volume lifecycle, and macOS feasibility remain separate gates.
