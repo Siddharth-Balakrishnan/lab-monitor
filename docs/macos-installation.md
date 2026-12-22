@@ -1,28 +1,38 @@
-# Intel macOS preparation
+# macOS installation preparation — Apple Silicon and Intel
 
-Phase 6 provides an Intel macOS adapter, system LaunchDaemon, offline installer path, and portable tests. It is **not a validated macOS release**. No macOS artifact is published in the stable manifest.
+## Current state and hardware facts
 
-The proposed initial validation target is Intel macOS 15 with Python 3.12, `venv`/`pip`, compatible x86_64 wheels, and a separately trusted OpenSSL 3 executable. macOS 15 support remains unclaimed until native tests pass. Other macOS versions are unclaimed. Apple Silicon is outside scope.
+Phase 6 prepared an Intel x86_64 adapter, system LaunchDaemon, offline installer path, and portable tests. This is not a validated macOS release, and no macOS artifact is published in the stable manifest. The available Mac laboratory validation computer is an Apple M1 (`arm64`) running macOS 26.5.1, build 25F80, hostname `admin-pc`. The user confirmed college-LAN reachability from Ubuntu and SSH access. This Apple Silicon computer is the primary future native validation target. The user also confirmed a Windows 11 Home Single Language test computer, build 26300, AMD Ryzen 7 6800H, x86-64; Windows remains a separate gate.
 
-Data: `/Library/Application Support/LabMonitor/`. Binaries: `/Library/LabMonitor/`. Service: `/Library/LaunchDaemons/edu.rit.labmonitor.agent.plist`, running as `_labmonitor`. The system installer requires administrator rights. It preserves data, device UUID, credential, and JSONL records on upgrade and uninstall. It installs only from the bundled wheelhouse using `pip --no-index`.
+The revised macOS target includes both Apple Silicon arm64 and Intel x86_64. Produce separate signed artifacts named `lab-monitor-VERSION-macos-arm64.tar.gz` and `lab-monitor-VERSION-macos-x64.tar.gz`. ARM64 must run natively without Rosetta. Neither target computer may need Docker, Python, Homebrew, Git, or other development tooling. Each offline artifact must carry its architecture-native Python runtime, compatible dependencies, release verifier, LaunchDaemon files, diagnostics, and RIT-branded terminal installer. These are future requirements: the current implementation/build preparation remains Intel-only and does not satisfy them.
 
-The offline archive convention is `lab-monitor-VERSION-macos-intel.tar.gz`. A native Intel build host must run `python3.12 scripts/build_macos_release.py --version VERSION --output DIRECTORY`; then complete wheel compatibility, install, signature, and power-event validation before producing a signed manifest. Python 3.12 remains an explicit prerequisite. The source bootstrap will reject macOS until a signed manifest contains an approved Intel artifact; it additionally requires OpenSSL 3 because Apple-provided LibreSSL must not be assumed to support this Ed25519 verification workflow.
+The supported macOS version range is undetermined. The reported macOS 26.5.1 host is a hardware fact, not a compatibility claim. Declare a minimum version only after each architecture's runtime, dependency wheels, signing verification, and LaunchDaemon behavior pass native tests on that version. Apple Silicon does not resolve the shutdown-detection blocker.
 
-The installer supports the shared configuration, enrollment, diagnostics, offline continuation, upgrade, and read-only status flow. For a native installation, use a verified bundle's `install.sh`; `LAB_MONITOR_UNATTENDED=1` plus the documented environment variables enables unattended installation. The service management command is `launchctl print system/edu.rit.labmonitor.agent`. Run `lab-monitor test --verbose` and inspect `heartbeat-state.json` for genuine service acknowledgment.
+## Existing paths and contracts
 
-## Native validation checklist
+Persistent data: `/Library/Application Support/LabMonitor/`. Binaries: `/Library/LabMonitor/`. Service: `/Library/LaunchDaemons/edu.rit.labmonitor.agent.plist`, running as `_labmonitor`. The prepared system installer requires administrator rights and is intended to preserve data, UUID, credential, and JSONL records on upgrade/uninstall. The existing bundle installs its wheelhouse with `pip --no-index`; native runtime packaging is not yet self-contained on either architecture.
 
-On a disposable Intel macOS 15 VM or machine, with separate approval for service installation and power operations:
+Preserve the shared event schema, stable device identity, local append-only history, device authentication, HTTPS validation, heartbeat, retry, and synchronization contracts. The service must run before login. Service stop, upgrade, user logout, sleep/wake, and agent crash must not be misclassified as machine shutdown. Normal hibernation/sleep must not create false power events. No exact shutdown timestamp may be invented.
 
-1. Verify Python 3.12, pip/venv, OpenSSL 3, x86_64 wheels, and signed archive verification offline.
-2. Install before user login; confirm the LaunchDaemon starts, runs as `_labmonitor`, and records one startup.
-3. Verify credentials are readable only by the service identity and administrators; inspect ownership and mode of every state and log file.
-4. Restart and stop/start the LaunchDaemon; confirm no startup or shutdown events are added.
-5. Test user logout, sleep/wake, hibernation, genuine restart, and genuine shutdown; inspect boot UUID and event timestamps.
-6. Disconnect the node, restart, reconnect, and verify all local records remain and pending events synchronize once.
-7. Abruptly power off a disposable VM. Confirm the next boot has a new startup and leaves the previous ending unconfirmed; exact power-off time is unknown.
-8. Upgrade, then uninstall. Confirm UUID, credentials, config, session/sync state, and historical JSONL survive.
-9. Validate TLS trust with an internal CA, diagnostics, node receipt, central forwarding, and dashboard visibility.
-10. Validate file locking, interrupted JSONL writes, and launchd KeepAlive after a crash.
+## Bootstrap and release work required after approval
 
-Confirmed shutdown capture is not supported until a reliable system-context mechanism is identified and tested. Do not treat LaunchDaemon SIGTERM as a power event.
+Extend POSIX bootstrap selection to native `Darwin:arm64` and `Darwin:x86_64`, choose only the matching signed manifest artifact, and reject architecture mismatches. Preserve signature and checksum verification and `/dev/tty` interaction. The current bootstrap recognizes Intel only and relies on Python/OpenSSL assumptions that do not meet the new self-contained requirement. Do not weaken verification to accommodate Apple-provided LibreSSL; package or otherwise provide a trusted compatible verifier through an authenticated release mechanism, then test it on both architectures.
+
+Build arm64 and x86_64 artifacts on matching native runners or workstations. Check CI runner availability for each architecture before making workflow claims. Build, signature, native install, offline operation, LaunchDaemon, upgrade/removal, and power-event evidence must be recorded separately per architecture. Until those gates pass, stable manifests must advertise neither macOS artifact.
+
+## Native validation plan
+
+Run first on the M1 Apple Silicon host, with explicit approval for installation and power operations; repeat architecture-specific compatibility checks on real Intel hardware when available:
+
+1. Verify the bundle architecture, embedded Python and libraries, signed archive, and dependencies offline; confirm no Rosetta, Homebrew, Python, Docker, or Git is used.
+2. Install before user login; verify LaunchDaemon registration, `_labmonitor` execution, restricted permissions, and one genuine startup.
+3. Check `lab-monitor test --verbose`, service status, actual heartbeat acknowledgment, node receipt, central forwarding, and dashboard visibility over college-LAN TLS.
+4. Verify service restart and upgrade do not create power events and preserve UUID, config, credential, event history, synchronization state, and session state.
+5. Test user logout, sleep/wake, hibernation/deep sleep, restart, and normal shutdown distinctly.
+6. With approval, test offline shutdown/restart and reconnection; confirm local retention and one-time synchronization.
+7. Abruptly power off a disposable test environment and assess recovery without fabricating exact power-off time.
+8. Uninstall with history/config preservation; verify locking, interrupted-write recovery, and launchd crash recovery.
+
+## Shutdown release gate
+
+No authoritative system-context shutdown signal or retrospective record has been validated. The current adapter does not treat SIGTERM or a new boot alone as proof of normal or unexpected shutdown. Investigate OS-provided evidence and validate it on Apple Silicon; repeat on Intel if support is claimed there. Until then, leave a previous session's ending unconfirmed. This remains a release-blocking limitation for confirmed-shutdown support.

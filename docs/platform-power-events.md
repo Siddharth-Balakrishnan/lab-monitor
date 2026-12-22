@@ -1,12 +1,12 @@
 # Platform power-session and shutdown design
 
-The Linux and Windows adapters retain their prior validation status. The Phase 6 Intel macOS adapter and LaunchDaemon are implemented but have only portable simulated tests; native validation is outstanding.
+The Linux and Windows adapters retain their prior validation status. The Phase 6 Intel x86_64 macOS adapter and LaunchDaemon preparation have only portable tests; native validation is outstanding. Apple Silicon arm64 is now the primary native macOS validation target, but the existing code/package preparation is not yet arm64-capable. Intel remains a separate compatibility target when actual Intel hardware is available. No macOS architecture is validated or production-ready.
 
 | Platform | Boot identity candidate | Genuine shutdown notification | Normal service stop handling | Gate |
 | --- | --- | --- | --- | --- |
 | Linux Ubuntu/Debian x86_64 | `/proc/sys/kernel/random/boot_id` | `org.freedesktop.login1.Manager.PrepareForShutdown(true)` with a **delay inhibitor** acquired in advance | systemd stop/restart/`ExecStop` never alone means shutdown | Test on target systemd/logind versions, including reboot, poweroff, cancel, suspend, and service restart |
 | Windows 10/11 x86_64 | Native OS boot-time/boot-session source, validated against service restart, fast startup and hibernate | SCM `SERVICE_CONTROL_PRESHUTDOWN` (or `SERVICE_CONTROL_SHUTDOWN` with documented time budget) | `SERVICE_CONTROL_STOP` means service stop only | Validate boot identity under Fast Startup and actual SCM notifications in native VM/hardware |
-| macOS Intel x86_64 | Native boot-time/session token, validated against launchd restart and sleep | **Unresolved native hook:** require a proven system-context shutdown indication distinct from launchd stop | SIGTERM alone is ambiguous and must not record shutdown | Prototype on Intel macOS; document supported OS versions, real shutdown/restart capture, and fallback behavior before claiming support |
+| macOS Apple Silicon arm64 and Intel x86_64 | Native boot-time/session token, validated against launchd restart and sleep, separately per architecture | **Unresolved native hook:** require a proven system-context shutdown indication distinct from launchd stop | SIGTERM alone is ambiguous and must not record shutdown | Investigate first on M1 arm64 and validate Intel separately when available; document supported OS versions, real shutdown/restart capture, and fallback behavior before claiming support |
 
 ## Linux
 
@@ -26,11 +26,11 @@ Implement a Windows Service using a native service-control bridge (for example a
 
 Sources: [Microsoft service controls](https://learn.microsoft.com/en-us/windows/win32/Services/about-services), [preshutdown timeout](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/ns-winsvc-service_preshutdown_info), [service control handler guidance](https://learn.microsoft.com/en-us/windows/desktop/Services/service-control-handler-function).
 
-## macOS Intel
+## macOS — arm64 and x86_64
 
 The LaunchDaemon uses `kern.bootsessionuuid` and the OS boot timestamp to identify starts. It ignores SIGTERM as a power event. Apple's [`kIOMessageSystemWillPowerOff`](https://developer.apple.com/documentation/iokit/kiomessagesystemwillpoweroff) is not delivered to user-space clients. [`IORegisterForSystemPower`](https://developer.apple.com/documentation/iokit/1557114-ioregisterforsystempower) concerns sleep and wake; [`NSWorkspace.willPowerOffNotification`](https://developer.apple.com/documentation/AppKit/NSWorkspace/willPowerOffNotification) belongs to a graphical workspace and may include logout. A system LaunchDaemon stop is therefore insufficient evidence of a real shutdown or restart.
 
-No authoritative retrospective shutdown record has yet been validated across Intel macOS shutdown, restart, crash, and log rotation. A new boot records a startup and retains the previous last-known-active checkpoint. It does not emit `shutdown` or `unexpected_shutdown` for the old session without evidence, since a normal shutdown could otherwise be mislabeled. The exact end time remains unknown. This is a **release-blocking limitation** for confirmed shutdown support, and differs from Linux/Windows unexpected recovery; no event schema was changed. Native power-event investigation and validation remain required.
+No authoritative retrospective shutdown record has yet been validated across macOS shutdown, restart, crash, and log rotation. This is unresolved for both arm64 and x86_64; Apple Silicon is now the primary investigation target, with Intel validation separate. A new boot records a startup and retains the previous last-known-active checkpoint. It does not emit `shutdown` or `unexpected_shutdown` for the old session without evidence, since a normal shutdown could otherwise be mislabeled. The exact end time remains unknown. This is a **release-blocking limitation** for confirmed shutdown support, and differs from Linux/Windows unexpected recovery; no event schema was changed. Native power-event investigation and validation remain required.
 
 Sources: [Apple LaunchDaemon context](https://developer.apple.com/library/archive/documentation/MacOSX/Conceptual/BPSystemStartup/Chapters/DesigningDaemons.html), [IOKit notification restriction](https://developer.apple.com/documentation/iokit/kiomessagesystemwillpoweroff), [NSWorkspace notification](https://developer.apple.com/documentation/AppKit/NSWorkspace/willPowerOffNotification).
 

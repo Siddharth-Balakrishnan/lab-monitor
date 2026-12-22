@@ -36,23 +36,31 @@ Implement Windows Service integration with native SCM preshutdown handling and v
 
 Tests: Windows VM/hardware poweroff/restart, Fast Startup, hibernate, update/restart, abrupt power loss, and shutdown time budget. Build and validate installer on Windows; record OS build, artifact, and test evidence.
 
-## Phase 6 — macOS Intel support
+## Phase 6 — macOS preparation (portable implementation accepted; release gates open)
 
-Prototype a system-context shutdown signal first. Implement macOS boot identity adapter and LaunchDaemon, plus terminal install/uninstall scripts and Intel-compatible package only after native hook feasibility is established. Gate: distinguish actual shutdown/restart from launchd stop and update, or explicitly document that confirmed shutdown cannot be captured and obtain a revised requirement before claiming full support.
+The existing implementation/build preparation targets Intel x86_64 only. Revised scope adds native Apple Silicon arm64 as the primary hardware target while retaining x86_64. No new macOS implementation is approved yet. Each future architecture requires its own self-contained offline runtime/dependency bundle, signed artifact, bootstrap selection, matching native build/CI, LaunchDaemon validation, and power-event evidence. Neither architecture is production-ready.
 
-Tests: native Intel macOS boot without login, shutdown/restart, sleep/wake, launchd restart, offline behavior, persistence, install/upgrade/uninstall, and package validation. Linux tests do not satisfy this gate.
+Shutdown feasibility remains unresolved: investigate a reliable system-context signal or authoritative retrospective evidence before claiming confirmed shutdown. Native Apple Silicon is primary; actual Intel compatibility testing is scheduled when Intel hardware is available. Linux tests do not satisfy either native gate.
 
 ## Phase 7A.1 — native Linux validation (pilot partly passed; lifecycle pending)
 
 One Ubuntu x86_64 0.6.1 pilot has user-reported native evidence for install/service startup, service restart without event changes, node outage/recovery, real reboot, and offline normal shutdown/power-on followed by successful asynchronous event recovery. The user-reported and read-only node/central verification is recorded in `linux-pilot-validation.md`; 0.6.2 is a local development-signed artifact prepared for the upgrade path. Still pending: authorized upgrade and uninstall/reinstall data-preservation tests, direct agent-to-node-to-central comparison from the restricted local agent store, cancelled `PrepareForShutdown(true)` behavior, unexpected power-loss recovery, production TLS, and validation on other declared Linux releases. These outstanding checks must not be represented as passed from portable tests. Do not use this evidence to infer Windows/macOS support or broader lab rollout.
 
-## Phase 7A.2 — native Windows build and validation
+## Phase 7A.2 — shared LAN server preparation and Windows installer work
 
-Build x86-64 PyInstaller and Inno Setup artifacts on Windows. Validate SCM behavior, automatic startup before login, shutdown/preshutdown handling, Fast Startup enabled and disabled, sleep/hibernate, abrupt VM power loss, offline recovery, ACLs, upgrade, and uninstall. Do not claim support until native results pass.
+Prepare direct college-LAN routes, internal DNS, stable server addressing, trusted-CA HTTPS, and actual VLAN/client-isolation reachability checks. Keep runtime traffic independent of public DNS, Internet, VPNs, and tunnels. Continue Windows x86-64 PyInstaller/Inno Setup implementation and native build preparation for the confirmed Windows 11 x86-64 test computer. Validate SCM behavior, automatic startup before login, shutdown/preshutdown handling, Fast Startup enabled and disabled, sleep/hibernate, abrupt VM power loss, offline recovery, ACLs, upgrade, and uninstall. Do not claim support until native results pass. The public installer and admin domains are not heartbeat endpoints.
 
-## Phase 7A.3 — native Intel macOS shutdown investigation
+## Phase 7A.3A — Apple Silicon implementation and packaging
 
-Investigate an authoritative system-context shutdown/restart indication on disposable Intel macOS. Validate system LaunchDaemon stop, update, logout, sleep/wake, restart, shutdown, and abrupt power loss separately. Determine whether trustworthy retrospective records can recover an ended session. Do not fabricate shutdown events or change the event schema silently. Confirmed-shutdown support and any change in its requirements need a documented product decision.
+After separate approval, add native arm64 runtime and dependency bundling, LaunchDaemon and terminal installer integration, self-contained offline package, signed release manifest selection, bootstrap detection, and architecture-specific native CI/build validation. No target Mac may need Rosetta, Docker, Python, Homebrew, Git, or development tools. First investigate genuine shutdown evidence. Do not fabricate events or silently change the schema.
+
+## Phase 7A.3B — native Apple Silicon hardware validation
+
+On the available M1 macOS 26.5.1 host, with separate approval for privileged install and power operations, validate service-before-login, identity, permissions, diagnostics, TLS/heartbeat, offline persistence/recovery, service restart, sleep/wake, logout, shutdown/restart, upgrade, uninstall, and the shutdown evidence mechanism. The reported OS is a test environment, not a supported-version claim. Resolve shutdown feasibility before release approval.
+
+## Phase 7A.3C — Intel compatibility validation
+
+When genuine Intel hardware is available, repeat architecture-specific build, install, runtime, dependency, LaunchDaemon, network, persistence, upgrade/removal, and power tests. Do not infer Intel compatibility from arm64 or portable tests. Keep x86_64 unadvertised until its own release gate passes.
 
 ## Phase 7A.4 — Docker persistence and reliability validation
 
@@ -60,7 +68,7 @@ Verify node and central persistent volumes through container recreation, restart
 
 ## Phase 7B — production signing and release preparation
 
-Provision and protect production signing credentials outside the repository. Verify trusted key distribution and rotation, reproducible Linux bundles, native Windows installer output, and macOS artifact eligibility only after 7A.3 passes. Ensure the stable manifest lists only validated artifacts. Test online and offline verification and document release rollback.
+Provision and protect production signing credentials outside the repository. Verify trusted key distribution and rotation, reproducible Linux bundles, native Windows installer output, and each macOS architecture only after its 7A.3 gate passes. Ensure the stable manifest lists only validated artifacts. Test online and offline verification and document release rollback.
 
 ## Phase 7C — CAI server deployment
 
@@ -82,7 +90,7 @@ Do not equate mocked shutdown callbacks with native shutdown validation. Preserv
 
 ## Design risks to resolve early
 
-- macOS user-space shutdown feasibility remains unresolved; Phase 7A.3 is a release gate. The current adapter does not infer shutdown from SIGTERM or classify an old session as unexpected without evidence.
+- macOS user-space shutdown feasibility remains unresolved for both Apple Silicon arm64 and Intel x86_64; Phase 7A.3A/3B/3C are separate release gates. The current Intel adapter does not infer shutdown from SIGTERM or classify an old session as unexpected without evidence. Apple Silicon does not remove this limitation.
 - Windows Fast Startup/hibernate may complicate a stable power-session identifier. Validate against the actual OS behavior before shipping.
 - `logind` can be absent or configured with a shorter delay window. Linux must degrade visibly and preserve history without false confirmations.
 - JSONL scanning and ID-index rebuild cost grows with history. Start with bounded batches and monthly files; measure before introducing derived indexes. Never replace source files with an index as historical authority.

@@ -1,6 +1,6 @@
 # Lab Monitor agent guide
 
-Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before implementing a phase. Phase 6 portable implementation is accepted. Phase 7A.1 local Linux pilot preparation and installer recovery fixes are approved. Do not perform privileged recovery or service changes, reboot/shutdown, deploy, or run native power tests without explicit approval for those actions. Native macOS release approval remains blocked by shutdown feasibility and native validation. Do not advance beyond the approved Phase 7A.1 scope without explicit approval.
+Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before implementing a phase. Phase 6 portable implementation is accepted. Phase 7A.1 local Linux pilot preparation and installer recovery fixes are approved. Phase 7A.2 shared LAN server preparation and Windows installer work remains planned as documented. The Mac laboratory's available validation machine is Apple Silicon arm64; both arm64 and Intel x86_64 macOS are future targets. Do not begin macOS implementation, packaging, or remote installation before explicit Phase 7A.3 approval. Native macOS release approval remains blocked by shutdown feasibility and hardware validation. Do not perform privileged recovery or service changes, reboot/shutdown, deploy, or run native power tests without explicit approval for those actions.
 
 ## Invariants
 
@@ -11,6 +11,7 @@ Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before imple
 - No daily uptime, utilization, personal activity, screenshots, keystrokes, browser history, or app usage.
 - UTC on disk; local timezone only for display. Stable device and event IDs survive retries and renames.
 - Never claim Windows or macOS support is validated from Linux tests. A service runtime must be system-wide or root-managed and traversable/executable by its restricted service account; never depend on an administrator's home directory. No deployment without approval.
+- macOS target bundles must eventually be separate native arm64 and x86_64 offline artifacts with packaged runtimes/dependencies; neither architecture may require Rosetta or target-host development tools. No such new macOS artifact is approved or production-ready yet.
 
 ## Work pattern
 
