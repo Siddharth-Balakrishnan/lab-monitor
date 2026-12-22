@@ -22,11 +22,43 @@ from central_server.store import CentralStore
 from shared.events import parse_utc, utc_string
 
 ROOT = Path(__file__).parent / "dashboard_assets"
+DASHBOARD_TIMESTAMP_FORMAT = "%d/%m/%Y %H:%M:%S"
+DEFAULT_DASHBOARD_TIMEZONE = "Asia/Kolkata"
+
+
+def format_local_timestamp(value: str | None, timezone_name: str = DEFAULT_DASHBOARD_TIMEZONE) -> str:
+    """Render an ISO UTC timestamp as DD/MM/YYYY HH:mm:ss in the dashboard zone."""
+    if not value:
+        return "—"
+    try:
+        return parse_utc(value).astimezone(ZoneInfo(timezone_name)).strftime(DASHBOARD_TIMESTAMP_FORMAT)
+    except (ValueError, TypeError):
+        return "—"
+
+
+def parse_filter_date(value: str) -> date:
+    """Accept the dashboard's DD/MM/YYYY form and legacy ISO query dates."""
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        try:
+            return datetime.strptime(value, "%d/%m/%Y").date()
+        except ValueError:
+            raise ValueError("invalid date") from None
+
+
+def format_filter_date(value: str | None) -> str:
+    if not value:
+        return ""
+    try:
+        return parse_filter_date(value).strftime("%d/%m/%Y")
+    except ValueError:
+        return ""
 
 
 def install_dashboard(app, store: CentralStore) -> None:
     config = json.loads((store.directory / "config.json").read_text())
-    zone_name = config.get("dashboard_timezone", "Asia/Kolkata")
+    zone_name = config.get("dashboard_timezone", DEFAULT_DASHBOARD_TIMEZONE)
     zone = ZoneInfo(zone_name)
     secure = bool(config.get("dashboard_secure_cookies", False))
     auth = BrowserAuth(store.authenticate_admin)
@@ -35,15 +67,8 @@ def install_dashboard(app, store: CentralStore) -> None:
     router = APIRouter()
     app.mount("/assets", StaticFiles(directory=ROOT / "static"), name="dashboard-assets")
 
-    def local(value: str | None) -> str:
-        if not value:
-            return "—"
-        try:
-            return parse_utc(value).astimezone(zone).strftime("%d %b %Y, %I:%M:%S %p")
-        except ValueError:
-            return "—"
-
-    templates.filters["local"] = local
+    templates.filters["local"] = lambda value: format_local_timestamp(value, zone_name)
+    templates.filters["date_input"] = format_filter_date
 
     def session(request: Request) -> BrowserSession:
         current = auth.get(request.cookies.get("lab_monitor_session"))
@@ -80,7 +105,7 @@ def install_dashboard(app, store: CentralStore) -> None:
             raw = query.get(key)
             if raw:
                 try:
-                    day = date.fromisoformat(raw)
+                    day = parse_filter_date(raw)
                 except ValueError:
                     raise HTTPException(400, "invalid date") from None
                 if key == "to_date":
