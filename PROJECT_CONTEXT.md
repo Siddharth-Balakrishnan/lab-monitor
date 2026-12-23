@@ -1,6 +1,6 @@
 # Project context
 
-Status: Phases 7B.1–7B.5 are integrated into `main` by merge commit `9e1510d8322dcc08566ba72e9a37fa87ab51591d`. Phase 7B.5 is development-complete: Linux x86_64 portable tests and a signed development bundle passed; native service installation and lifecycle validation remain outstanding. Windows and both macOS architectures are not release-ready. Phase 7B.6 is not started. No CAI deployment or production release is authorized by this status. Preserve genuine Ubuntu pilot history and all node volumes.
+Status: Phases 7B.1–7B.5 are integrated into `main`; the final main merge is recorded in the integration audit below. Phase 7B.5 is development-complete: Linux x86_64 portable tests and a signed development bundle passed; native service installation and lifecycle validation remain outstanding. Windows and both macOS architectures are not release-ready. Phase 7B.6 is not started. No CAI deployment or production release is authorized by this status. Preserve genuine Ubuntu pilot history and all node volumes.
 
 ## Phase 6 checkpoint
 
