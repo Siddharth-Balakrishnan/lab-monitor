@@ -116,8 +116,13 @@ class CentralStore:
         for lab_id, entry in self.credentials["nodes"].items():
             lab_dir = self._lab_dir(lab_id)
             lab = read_json(lab_dir / "laboratory.json")
-            if not isinstance(lab, dict) or lab.get("laboratory_id") != lab_id or lab.get("node_id") != entry.get("node_id"):
+            if not isinstance(lab, dict) or lab.get("laboratory_id") != lab_id:
                 raise ValueError("invalid laboratory metadata")
+            if lab.get("node_id") != entry.get("node_id"):
+                if not entry.get("enrollment_id") or not isinstance(entry.get("node_id"), str):
+                    raise ValueError("invalid laboratory metadata")
+                lab = {**lab, "node_id": entry["node_id"], "node_enrollment_state": "enrolled"}
+                atomic_json(lab_dir / "laboratory.json", lab)
             self.labs[lab_id] = lab
             # The credential registry is the commit point for a lab. If the
             # metadata write was interrupted after registry replacement, finish
@@ -167,16 +172,16 @@ class CentralStore:
                 and not entry.get("retired_at") and isinstance(entry.get("token_hash"), str)
                 and hmac.compare_digest(entry["token_hash"], digest(token)))
 
-    def create_laboratory(self, lab_id: str, name: str, node_id: str, expected_device_count: int) -> str:
-        """Atomically register a lab and node credential; return its one-time token."""
+    def create_laboratory(self, lab_id: str, name: str, node_id: str | None, expected_device_count: int) -> str | None:
+        """Register a lab; a node may be bound later through single-use enrollment."""
         if not LAB_ID.fullmatch(lab_id) or not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
             raise ValueError("invalid laboratory identifier or name")
-        node_id = valid_id(node_id)
+        node_id = valid_id(node_id) if node_id else None
         if type(expected_device_count) is not int or not 0 <= expected_device_count <= 10_000:
             raise ValueError("expected device count must be between 0 and 10000")
-        token = secrets.token_urlsafe(32)
+        token = secrets.token_urlsafe(32) if node_id else None
         with self.lock:
-            if lab_id in self.labs or any(item.get("node_id") == node_id for item in self.credentials["nodes"].values()):
+            if lab_id in self.labs or (node_id and any(item.get("node_id") == node_id for item in self.credentials["nodes"].values())):
                 raise ValueError("laboratory or node is already registered")
             lab_dir = self._lab_dir(lab_id)
             if lab_dir.exists():
@@ -188,7 +193,7 @@ class CentralStore:
             atomic_json(lab_dir / "laboratory.json", metadata)
             (lab_dir / "devices").mkdir(mode=0o700)
             credentials = json.loads(json.dumps(self.credentials))
-            credentials["nodes"][lab_id] = {"node_id": node_id, "token_hash": digest(token), "retired_at": None}
+            credentials["nodes"][lab_id] = {"node_id": node_id, "token_hash": digest(token) if token else None, "retired_at": None}
             try:
                 atomic_json(self.directory / "credentials.json", credentials)
             except OSError:
@@ -199,7 +204,8 @@ class CentralStore:
                 except (OSError, ValueError):
                     raise
                 committed = persisted.get("nodes", {}).get(lab_id) if isinstance(persisted, dict) else None
-                if not isinstance(committed, dict) or committed.get("token_hash") != digest(token):
+                expected_hash = digest(token) if token else None
+                if not isinstance(committed, dict) or committed.get("token_hash") != expected_hash:
                     if not isinstance(committed, dict):
                         shutil.rmtree(lab_dir, ignore_errors=True)
                     raise
@@ -232,7 +238,7 @@ class CentralStore:
         token = secrets.token_urlsafe(32)
         with self.lock:
             entry = self.credentials["nodes"].get(lab_id)
-            if not isinstance(entry, dict) or entry.get("retired_at"):
+            if not isinstance(entry, dict) or entry.get("retired_at") or not entry.get("node_id"):
                 raise ValueError("active laboratory node not found")
             credentials = json.loads(json.dumps(self.credentials))
             credentials["nodes"][lab_id]["token_hash"] = digest(token)
@@ -336,7 +342,7 @@ class CentralStore:
             updated = {**self.config, "network_domains": domains, "dashboard_secure_cookies": secure_cookies}
             if domains["ingest_url"] != previous["ingest_url"]:
                 node_rows = {lab_id: {"node_id": self.labs[lab_id]["node_id"], "state": "pending"}
-                             for lab_id in sorted(self.labs) if not self.labs[lab_id].get("retired_at")}
+                             for lab_id in sorted(self.labs) if not self.labs[lab_id].get("retired_at") and self.labs[lab_id].get("node_id")}
                 updated["ingest_migration"] = {
                     "migration_id": str(uuid4()), "old_url": previous["ingest_url"],
                     "target_url": domains["ingest_url"],

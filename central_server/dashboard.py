@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import io
 import json
 import secrets
@@ -19,7 +20,6 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from central_server.browser_auth import BrowserAuth, BrowserSession
 from central_server.store import CentralStore
-from central_server import __version__
 from central_server.durations import format_duration, power_durations
 from central_server.admin_credentials import validate_password
 from shared.events import parse_utc, utc_string
@@ -27,6 +27,13 @@ from shared.events import parse_utc, utc_string
 ROOT = Path(__file__).parent / "dashboard_assets"
 DASHBOARD_TIMESTAMP_FORMAT = "%d/%m/%Y %H:%M:%S"
 DEFAULT_DASHBOARD_TIMEZONE = "Asia/Kolkata"
+
+
+def dashboard_asset_version() -> str:
+    digest = hashlib.sha256()
+    for name in ("dashboard.css", "dashboard.js"):
+        digest.update((ROOT / "static" / name).read_bytes())
+    return digest.hexdigest()[:12]
 
 
 def format_local_timestamp(value: str | None, timezone_name: str = DEFAULT_DASHBOARD_TIMEZONE) -> str:
@@ -65,6 +72,8 @@ def install_dashboard(app, store: CentralStore) -> None:
     zone = ZoneInfo(zone_name)
     default_secure = bool(config.get("dashboard_secure_cookies", False))
     auth = BrowserAuth(store.authenticate_admin)
+    enrollment = app.state.node_enrollment
+    asset_version = dashboard_asset_version()
     app.state.browser_auth = auth
     templates = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=select_autoescape(["html"]), enable_async=False)
     router = APIRouter()
@@ -110,7 +119,7 @@ def install_dashboard(app, store: CentralStore) -> None:
     def html(request: Request, name: str, **values) -> HTMLResponse:
         current = session(request)
         body = templates.get_template(name).render(request=request, csrf=current.csrf, zone=zone_name,
-                    path=request.url.path, catalog_revision=store.catalog_revision(), asset_version=__version__, **values)
+                    path=request.url.path, catalog_revision=store.catalog_revision(), asset_version=asset_version, **values)
         return HTMLResponse(body, headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
 
     def all_devices(lab: str | None = None) -> list[dict]:
@@ -160,7 +169,7 @@ def install_dashboard(app, store: CentralStore) -> None:
         if auth.get(request.cookies.get("lab_monitor_session")):
             return RedirectResponse("/", status_code=303)
         nonce = secrets.token_urlsafe(24)
-        response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=False, asset_version=__version__), headers={"Cache-Control": "no-store"})
+        response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=False, asset_version=asset_version), headers={"Cache-Control": "no-store"})
         response.set_cookie("lab_monitor_login", nonce, httponly=True, samesite="strict", secure=secure_cookies(), max_age=600)
         return response
 
@@ -174,7 +183,7 @@ def install_dashboard(app, store: CentralStore) -> None:
         address = request.client.host if request.client else "unknown"
         result = auth.login(credential, address)
         if result is None:
-            response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=True, asset_version=__version__), status_code=401, headers={"Cache-Control": "no-store"})
+            response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=True, asset_version=asset_version), status_code=401, headers={"Cache-Control": "no-store"})
             return response
         identifier, _ = result
         response = RedirectResponse("/", status_code=303)
@@ -213,6 +222,11 @@ def install_dashboard(app, store: CentralStore) -> None:
             validate_password(new_password)
             if new_password != confirm_password:
                 raise ValueError("new passwords do not match")
+            if not store.authenticate_admin(current_password):
+                raise ValueError("current password is incorrect")
+            # Revoke pending node codes before changing credentials. If this
+            # write fails, the old password and browser sessions remain valid.
+            enrollment.revoke_all_pending()
             if not store.change_admin_password(current_password, new_password):
                 raise ValueError("current password is incorrect")
         except ValueError as exc:
@@ -298,6 +312,8 @@ def install_dashboard(app, store: CentralStore) -> None:
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from None
         lab_id = str(form.get("laboratory_id", "")).strip()
+        if not token:
+            return RedirectResponse(f"/laboratories/{lab_id}", status_code=303)
         response = html(request, "node-credential-once.html", lab=store.lab(lab_id), token=token,
                         operation="New laboratory and node registered")
         response.headers["Cache-Control"] = "no-store, max-age=0"
@@ -321,6 +337,8 @@ def install_dashboard(app, store: CentralStore) -> None:
             raise HTTPException(400, "type RETIRE to confirm laboratory retirement")
         try:
             store.retire_laboratory(lab_id)
+            enrollment.revoke_code(lab_id)
+            enrollment.revoke_node_certificate(lab_id)
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from None
         return RedirectResponse(f"/laboratories/{lab_id}", status_code=303)
@@ -339,6 +357,37 @@ def install_dashboard(app, store: CentralStore) -> None:
         response.headers["Cache-Control"] = "no-store, max-age=0"
         return response
 
+    @router.post("/laboratories/{lab_id}/node/enrollment-code")
+    async def issue_node_enrollment_code(request: Request, lab_id: str):
+        form = await checked_form(request)
+        if lab_id not in store.labs:
+            raise HTTPException(404, "laboratory not found")
+        replace = str(form.get("replace", "")) == "true"
+        expected = "REPLACE" if replace else "ENROLL"
+        if form.get("confirm") != expected:
+            raise HTTPException(400, f"type {expected} to confirm heartbeat node enrollment")
+        try:
+            code, details = enrollment.issue_code(lab_id, str(form.get("heartbeat_hostname", "")).strip(), replace=replace)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        response = html(request, "node-enrollment-once.html", lab=store.lab(lab_id), code=code, details=details)
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        return response
+
+    @router.post("/laboratories/{lab_id}/node/enrollment-code/revoke")
+    async def revoke_node_enrollment_code(request: Request, lab_id: str):
+        form = await checked_form(request)
+        if form.get("confirm") != "REVOKE":
+            raise HTTPException(400, "type REVOKE to revoke pending node enrollment codes")
+        if lab_id not in store.labs:
+            raise HTTPException(404, "laboratory not found")
+        try:
+            enrollment.revoke_code(lab_id)
+        except OSError:
+            raise HTTPException(503, "enrollment code revocation could not be saved") from None
+        return RedirectResponse(f"/laboratories/{lab_id}", status_code=303)
+
     @router.get("/laboratories/{lab_id}")
     def laboratory(request: Request, lab_id: str):
         session(request)
@@ -346,7 +395,10 @@ def install_dashboard(app, store: CentralStore) -> None:
             raise HTTPException(404)
         lab = store.lab(lab_id)
         devices = decorate(all_devices(lab_id))
-        return html(request, "laboratory.html", lab=lab, devices=devices)
+        return html(request, "laboratory.html", lab=lab, devices=devices,
+                    enrollment_state=enrollment.public_lab_state(lab_id),
+                    enrollment_code_pending=any(row.get("laboratory_id") == lab_id and row.get("state") == "pending"
+                                                for row in enrollment.codes["codes"].values()))
 
     @router.get("/computers")
     def computers(request: Request):

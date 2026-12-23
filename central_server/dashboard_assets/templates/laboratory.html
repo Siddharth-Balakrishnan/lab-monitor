@@ -17,11 +17,36 @@
     <button type="submit">Save laboratory settings</button>
   </form>
   <div class="node-actions">
-    <form class="lifecycle-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/node/rotate-token"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Type ROTATE to replace the node credential<input name="confirm" required pattern="ROTATE" maxlength="6" autocomplete="off"></label><button class="quiet" type="submit">Rotate node credential</button></form>
+    {% if lab.node_id %}<form class="lifecycle-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/node/rotate-token"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Type ROTATE to replace the node credential<input name="confirm" required pattern="ROTATE" maxlength="6" autocomplete="off"></label><button class="quiet" type="submit">Rotate node credential</button></form>{% endif %}
     <form class="lifecycle-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/retire"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Type RETIRE to revoke node access and preserve history<input name="confirm" required pattern="RETIRE" maxlength="6" autocomplete="off"></label><button class="danger" type="submit">Retire laboratory</button></form>
   </div>
   {% endif %}
   <p>Registered computers: {{ lab.device_count }} / {{ lab.expected_device_count if lab.expected_device_count is defined else 'not set' }} expected.</p>
+</section>
+
+<section class="panel management-panel node-enrollment-panel">
+  <div class="section-head"><h2>Heartbeat node enrollment</h2><span class="status" data-status="{{ enrollment_state.enrollment_state|upper }}">{{ enrollment_state.enrollment_state|replace('_',' ')|title }}</span></div>
+  <dl class="management-facts">
+    <div><dt>Configured hostname</dt><dd class="mono">{{ enrollment_state.heartbeat_hostname or 'Not configured' }}</dd></div>
+    <div><dt>Node identity</dt><dd class="mono">{{ lab.node_id }}</dd></div>
+    <div><dt>Certificate state</dt><dd>{{ enrollment_state.certificate_state|title }}</dd></div>
+    <div><dt>Certificate expiration</dt><dd>{{ enrollment_state.certificate_expires_at|local if enrollment_state.certificate_expires_at else 'Not issued' }}</dd></div>
+  </dl>
+  {% if not enrollment_state.ca_ready %}<p class="warning-inline">Heartbeat enrollment is not enabled: the central node CA has not been initialized.</p>{% endif %}
+  {% if not lab.retired_at and enrollment_state.ca_ready %}
+  <form class="management-form enrollment-code-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/node/enrollment-code">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Heartbeat hostname<input name="heartbeat_hostname" value="{{ enrollment_state.heartbeat_hostname or '' }}" required maxlength="253" pattern="[A-Za-z0-9.-]+" placeholder="virtusa-12.local" autocomplete="off"></label>
+    {% if lab.node_id %}<label class="checkbox-row"><input type="checkbox" name="replace" value="true" required> Replace the currently authorized node (old node credential is revoked on successful enrollment)</label>
+    <label>Type REPLACE to confirm<input name="confirm" required pattern="REPLACE" maxlength="7" autocomplete="off"></label>
+    {% else %}<input type="hidden" name="replace" value="false"><label>Type ENROLL to confirm<input name="confirm" required pattern="ENROLL" maxlength="6" autocomplete="off"></label>{% endif %}
+    <button type="submit">Generate 10-minute enrollment code</button>
+  </form>
+  {% if enrollment_code_pending %}
+  <form class="lifecycle-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/node/enrollment-code/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Type REVOKE to invalidate pending code<input name="confirm" required pattern="REVOKE" maxlength="6" autocomplete="off"></label><button class="danger" type="submit">Revoke pending code</button></form>
+  {% endif %}
+  <p class="muted">The node generates and retains its private key locally. Central signs only this lab's configured hostname. Central CA private key material is not sent to the node.</p>
+  {% endif %}
 </section>
 
 <section class="panel">

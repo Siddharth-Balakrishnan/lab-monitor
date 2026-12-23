@@ -1,5 +1,17 @@
 # Phase 3 central server and multi-laboratory synchronization
 
+## Automated heartbeat-node enrollment
+
+Register a laboratory through Dashboard → Laboratories without a node UUID to leave it pending for automated enrollment. Enter the expected computer count. On its detail page set the exact internal DNS hostname and generate a short-lived code. The code appears once in an authenticated no-store page. Replacing an active node requires a typed confirmation; it revokes the prior bearer only when new enrollment completes. Full local Linux workflow, API formats, CA custody, limitations and recovery semantics are in [heartbeat-node-enrollment.md](heartbeat-node-enrollment.md).
+
+On a protected future central host, initialize its node CA once after approved key custody and storage backup:
+
+```sh
+lab-monitor-central --data-dir /var/lib/lab-monitor-central init-node-ca --common-name 'Lab Monitor Node CA'
+```
+
+This command refuses overwrite, prints only the public certificate path, and stores the private CA key plus enrollment derivation seed under `<data-dir>/pki/` with restrictive permissions. Do not run this against the live local pilot or use generated keys as production credentials. The public CA endpoint is `GET /api/v1/pki/ca.pem`; the signed public CRL is `GET /api/v1/pki/crl.pem`. Central currently uses a single process, atomic JSON files and a directory lock. It does not have distributed rate limiting or automatic agent-side CRL enforcement.
+
 The central server accepts laboratory-node traffic only. Computer agents still talk to their assigned laboratory node. No dashboard frontend or external deployment exists in Phase 3.
 
 ## Native local setup

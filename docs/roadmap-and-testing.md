@@ -72,15 +72,19 @@ Add single-administrator dashboard workflows for laboratory create/edit/retireme
 
 Gate: authentication and CSRF on every mutation; safe lowercase lab IDs; no duplicate node/lab identity; secrets hashed at rest and shown once; state survives restart; retirement prevents node authentication but does not change history bytes; dashboard catalog polling surfaces changes. Current implementation addresses this gate; branch tests and review remain to be reported.
 
-## Phase 7B.2 — single-administrator password and session hardening (implemented on `feature/phase-7b2-admin-settings`; dashboard review pending)
+## Phase 7B.2 — single-administrator password and session hardening (implemented; local dashboard review pending)
 
 Retain one administrator. Add an established secure password hash, password change and recovery CLI, revocation of browser sessions after credential changes, CSRF coverage, login throttling, and safe migration from the current admin bearer-token credential. No RBAC or multiple administrator accounts.
 
 Implemented: Argon2id password storage, hidden CLI initialization/recovery prompts, atomic migration from `admin_hash` at successful login, dashboard password change with session revocation, login throttling, nonce/CSRF protection, and Settings for the dashboard, ingest, and distribution origins. Ingest domain changes stage per-node authenticated migration with TLS-verified prepare, explicit activation, durable node rollback state, offline retry, and typed rollback. Automated coverage added; real HTTPS proxy/TLS/domain changes and interactive browser review remain gates. See `docs/phase-7b2-admin-auth-settings.md`.
 
-## Phase 7B.3 — authenticated heartbeat-node enrollment (not started)
+## Phase 7B.2.1 — dashboard UI refinement (implemented on `feature/phase-7b2-1-ui-7b3-enrollment`; browser review pending)
 
-Use expiring, single-use, lab/node-scoped provisioning codes. Each node creates its private key and CSR locally; CAI validates and signs a constrained server identity with permitted SANs. Keep the CA private key protected on CAI. Support node certificate rotation, renewal, and revocation. Route all nodes through the shared central ingress; do not create per-lab public hosts.
+Settings remain a separate route with matching two-card desktop and stacked mobile layouts, theme-aware fields and inline accessible eye controls. Computer details use three ON/OFF/unknown duration cards, a known-time-only share bar, and a connected event timeline with matched intervals and explicit unknown gaps. Duration pairing is sorted by event time and power session, bounded to onboarding, and deduplicated. Cache-busted packaged assets and corresponding UI/calculation tests are included. Actual browser rendering and screenshots remain a mandatory local pilot review gate.
+
+## Phase 7B.3 — authenticated heartbeat-node enrollment (portable implementation; native/deployment gates pending)
+
+Use expiring single-use lab-scoped provisioning codes. The dashboard can register a lab without a placeholder node UUID/token, configure the approved hostname, issue/revoke a 10-minute code, show certificate state/expiration, and explicitly authorize a replacement. A node creates its UUID, P-256 key, CSR and request ID locally; exact retries are idempotent. Central checks CSR signature/key/CN/one exact DNS SAN and signs a seven-day server certificate using the established `cryptography` X.509 library. Node service has Uvicorn TLS cert/key support and a Linux CLI enrollment/renewal workflow. CA initialization is an explicit CLI step, not run on the personal pilot or in tests outside temporary directories. Central stores a hashed code/token, public cert metadata and signed CRL; no CA key is sent to nodes. Historical agent schemas and node forwarding remain unchanged. CRL enforcement by agents is not implemented, so immediate certificate revocation is not guaranteed; secure CA custody, client CRL policy, native host/TLS/mDNS checks, and Phase 7B.5 trust/bootstrap work remain gates. See [heartbeat-node enrollment](heartbeat-node-enrollment.md).
 
 ## Phase 7B.4 — authenticated agent enrollment (not started)
 

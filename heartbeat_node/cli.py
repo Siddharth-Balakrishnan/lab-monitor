@@ -6,6 +6,8 @@ import argparse
 import os
 import secrets
 import logging
+import getpass
+import socket
 from uuid import uuid4
 from urllib.parse import urlparse
 from logging.handlers import RotatingFileHandler
@@ -130,6 +132,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     central.add_argument("--url", required=True)
     central.add_argument("--credential-file", type=Path, required=True)
     central.add_argument("--allow-local-http", action="store_true", help="local Compose testing only")
+    enroll = commands.add_parser("enroll", help="enroll this heartbeat node using a one-time administrator code")
+    enroll.add_argument("--lab", required=True)
+    enroll.add_argument("--central-url", required=True)
+    enroll.add_argument("--hostname", default=socket.getfqdn())
+    enroll.add_argument("--allow-local-http", action="store_true", help="loopback development testing only")
+    renew = commands.add_parser("renew-certificate", help="renew the node TLS certificate using its current node credential")
+    renew.add_argument("--central-url")
     commands.add_parser("show")
     serve = commands.add_parser("serve")
     serve.add_argument("--host", default="127.0.0.1")
@@ -149,6 +158,23 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "configure-central":
             with AgentLock(args.data_dir / "node.lock"):
                 configure_central(args.data_dir, args.url, args.credential_file, allow_local_http=args.allow_local_http)
+        elif args.command == "enroll":
+            if not LAB_ID.fullmatch(args.lab):
+                raise ValueError("invalid laboratory ID")
+            from heartbeat_node.enrollment import enroll_node
+            code = getpass.getpass("Single-use heartbeat enrollment code: ")
+            ensure_directory(args.data_dir)
+            with AgentLock(args.data_dir / "node.lock"):
+                result = enroll_node(args.data_dir, central_url=args.central_url, laboratory_id=args.lab,
+                                     hostname=args.hostname, code=code, allow_local_http=args.allow_local_http)
+            print(f"Enrolled node {result['node_id']} for {result['laboratory_id']}")
+            print(f"TLS certificate expires: {result['certificate_expires_at']}")
+            print("Node credential and private key were saved with restricted local permissions.")
+        elif args.command == "renew-certificate":
+            from heartbeat_node.enrollment import renew_node_certificate
+            with AgentLock(args.data_dir / "node.lock"):
+                result = renew_node_certificate(args.data_dir, args.central_url)
+            print(f"TLS certificate renewed; expires {result['certificate_expires_at']}")
         elif args.command == "show":
             config = read_json(args.data_dir / "config.json")
             if not isinstance(config, dict):
@@ -165,7 +191,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 logger.setLevel(logging.INFO)
                 logger.addHandler(handler)
                 logger.info("heartbeat node starting")
-                uvicorn.run(create_app(args.data_dir), host=args.host, port=args.port, workers=1)
+                config = read_json(args.data_dir / "config.json") or {}
+                cert_file = config.get("tls_cert_file")
+                key_file = config.get("tls_key_file")
+                if bool(cert_file) != bool(key_file):
+                    raise ValueError("both TLS certificate and key must be configured")
+                uvicorn.run(create_app(args.data_dir), host=args.host, port=args.port, workers=1,
+                            ssl_certfile=cert_file, ssl_keyfile=key_file)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
     return 0

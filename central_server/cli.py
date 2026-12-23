@@ -22,7 +22,7 @@ from central_server.api import create_app
 from central_server.admin_credentials import hash_password, validate_password
 from central_server.store import CentralStore, digest
 from heartbeat_node.store import valid_id
-from shared.events import LAB_ID
+from shared.events import LAB_ID, utc_now
 
 
 def _new_token(path: Path) -> str:
@@ -75,6 +75,19 @@ def recover_admin_password(directory: Path, password: str) -> None:
         raise ValueError("central credentials are unavailable or invalid")
     updated = {key: value for key, value in credentials.items() if key != "admin_hash"}
     updated["admin_password_hash"] = hash_password(password)
+    pending_path = directory / "node-enrollment.json"
+    pending = read_json(pending_path)
+    if isinstance(pending, dict) and isinstance(pending.get("codes"), dict):
+        changed = False
+        for row in pending["codes"].values():
+            current = credentials["nodes"].get(row.get("laboratory_id"), {}) if isinstance(row, dict) else {}
+            prepared_without_commit = isinstance(row, dict) and row.get("state") == "prepared" and current.get("token_hash") != row.get("token_hash")
+            if isinstance(row, dict) and (row.get("state") == "pending" or prepared_without_commit):
+                row.update(state="revoked", revoked_at=utc_now(),
+                           revoke_reason="administrator credential recovered")
+                changed = True
+        if changed:
+            atomic_json(pending_path, pending)
     atomic_json(credentials_path, updated)
 
 
@@ -124,12 +137,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     rotate = commands.add_parser("rotate-admin-token")
     rotate.add_argument("--token-file", type=Path, required=True)
     commands.add_parser("recover-admin", help="replace the single administrator password using hidden terminal prompts")
+    init_ca = commands.add_parser("init-node-ca", help="create central heartbeat-node CA material; run once on the protected central host")
+    init_ca.add_argument("--common-name", default="Lab Monitor Node CA")
     commands.add_parser("list-labs")
     commands.add_parser("list-devices")
     commands.add_parser("status")
     serve = commands.add_parser("serve")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8100)
+    serve.add_argument("--allow-local-http-enrollment", action="store_true", help="isolated loopback development tests only")
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
@@ -156,6 +172,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if password != confirmation:
                     raise ValueError("passwords do not match")
                 recover_admin_password(args.data_dir, password)
+        elif args.command == "init-node-ca":
+            from central_server.node_enrollment import NodeEnrollment
+            with AgentLock(args.data_dir / "central.lock"):
+                store = CentralStore(args.data_dir)
+                NodeEnrollment(store).initialize_ca(args.common_name)
+                print(f"Node CA public certificate: {args.data_dir / 'pki' / 'ca-cert.pem'}")
+                print("Private CA material remains in the protected central data directory.")
         elif args.command == "serve":
             with AgentLock(args.data_dir / "central.lock"):
                 handler = RotatingFileHandler(args.data_dir / "logs" / "central.log", maxBytes=2_000_000, backupCount=3)
@@ -164,7 +187,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 logger.setLevel(logging.INFO)
                 logger.addHandler(handler)
                 logger.info("central server starting")
-                uvicorn.run(create_app(args.data_dir), host=args.host, port=args.port, workers=1)
+                uvicorn.run(create_app(args.data_dir, allow_local_http_enrollment=args.allow_local_http_enrollment), host=args.host, port=args.port, workers=1)
         else:
             store = CentralStore(args.data_dir)
             output = [store.lab(lab) for lab in sorted(store.labs)] if args.command == "list-labs" else [store.device(lab, device) for lab in sorted(store.labs) for device in sorted(store.devices[lab])] if args.command == "list-devices" else store.summary()

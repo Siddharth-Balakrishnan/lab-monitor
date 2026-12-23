@@ -11,7 +11,7 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Laboratory ID<input name="laboratory_id" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" maxlength="64" autocomplete="off" placeholder="rit-virtusa"></label>
     <label>Laboratory name<input name="name" required maxlength="255" placeholder="RIT Virtusa COE Lab"></label>
-    <label>Heartbeat node UUID<input name="node_id" required maxlength="36" autocomplete="off" placeholder="UUID from node init"></label>
+    <label>Heartbeat node UUID <small>Optional for automatic enrollment</small><input name="node_id" maxlength="36" autocomplete="off" placeholder="Generated during heartbeat enrollment"></label>
     <label>Expected computers<input name="expected_device_count" type="number" min="0" max="10000" value="0" required></label>
     <button type="submit">Register laboratory</button>
   </form>
@@ -20,7 +20,7 @@
 {% if labs %}<div class="lab-grid">{% for lab in labs %}
 <article class="panel lab-card">
   <div class="section-head"><div><span class="eyebrow">{{ lab.laboratory_id }}</span><h2><a href="/laboratories/{{ lab.laboratory_id }}">{{ lab.name }}</a></h2></div><span class="status" data-node="{{ lab.laboratory_id }}" data-status="{{ lab.node_status }}">{{ lab.node_status }}</span></div>
-  <p>Heartbeat node <span class="mono">{{ lab.node_id }}</span></p>
+  <p>Heartbeat node <span class="mono">{{ lab.node_id or 'Not enrolled yet' }}</span></p>
   <p>Last node heartbeat: <time data-node-heartbeat="{{ lab.laboratory_id }}">{{ lab.last_node_heartbeat_at|local }}</time></p>
   <p>Computers: {{ lab.device_count }} registered / {{ lab.expected_device_count if lab.expected_device_count is defined and lab.expected_device_count is not none else 'not set' }} expected</p>
   {% if lab.retired_at %}<p class="retirement-note">Retired {{ lab.retired_at|local }} · history retained</p>{% endif %}

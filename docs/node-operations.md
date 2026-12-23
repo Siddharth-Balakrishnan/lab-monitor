@@ -1,5 +1,9 @@
 # Phase 2 heartbeat node operations and API
 
+## Automatic enrollment and TLS
+
+See [heartbeat-node enrollment](heartbeat-node-enrollment.md) for dashboard code issuance, 10-minute expiry, the development Linux CLI, certificate constraints, TLS service options, renewal, and failure/recovery semantics. Enrollment creates the stable node UUID on the node and writes its private P-256 key and central bearer under node data with mode 0600. Uvicorn uses the issued certificate/key when configured. The node retains its JSONL events and forwarding state; central connectivity never gates agent ingestion. No enrollment or key provisioning was run on the live pilot in this phase.
+
 The node is one process for one laboratory. It accepts only provisioned device IDs with their own bearer credentials. Administrative reads use a separate bearer token. It stores history in JSONL, metadata and credentials in JSON, and keeps current heartbeat freshness in memory. Phase 3 adds independent central forwarding; see `central-operations.md`.
 
 ## Native Python start

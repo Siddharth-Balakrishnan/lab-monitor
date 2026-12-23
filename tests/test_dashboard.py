@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from uuid import uuid4
 
@@ -323,15 +324,31 @@ def test_computer_details_show_complete_event_derived_durations(dashboard):
 def test_settings_and_login_use_theme_design_and_versioned_assets(dashboard):
     client, _, admin, _ = dashboard
     page = client.get("/login").text
-    assert "/assets/dashboard.css?v=0.6.3" in page
+    assert re.search(r"/assets/dashboard\.css\?v=[a-f0-9]{12}", page)
     assert 'class="password-toggle"' in page and "eye-open" in page and "eye-closed" in page
     assert "Show</button>" not in page
     assert login(client, admin).status_code == 303
     settings = client.get("/settings").text
     assert "settings-grid" in settings
     assert settings.index("Administrator Account") < settings.index("Network &amp; Domains")
-    assert "/assets/dashboard.css?v=0.6.3" in settings
+    assert re.search(r"/assets/dashboard\.css\?v=[a-f0-9]{12}", settings)
     assert "https://admin-lab.cai-server.site" not in settings  # no pilot domain is silently populated
+
+
+def test_dashboard_package_assets_exist_under_installed_package_root():
+    from central_server.dashboard import ROOT, dashboard_asset_version
+    assert (ROOT / "templates" / "base.html").is_file()
+    assert (ROOT / "templates" / "node-enrollment-once.html").is_file()
+    assert (ROOT / "static" / "dashboard.css").is_file()
+    assert len(dashboard_asset_version()) == 12
+
+
+def test_dashboard_package_assets_exist_under_installed_package_root():
+    from central_server.dashboard import ROOT, dashboard_asset_version
+    assert (ROOT / "templates" / "base.html").is_file()
+    assert (ROOT / "templates" / "node-enrollment-once.html").is_file()
+    assert (ROOT / "static" / "dashboard.css").is_file()
+    assert len(dashboard_asset_version()) == 12
 
 
 def test_refined_settings_and_timeline_styles_are_theme_aware_and_responsive():

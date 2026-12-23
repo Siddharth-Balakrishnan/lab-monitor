@@ -5,6 +5,8 @@ from __future__ import annotations
 import csv
 import io
 import json
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 from typing import Any
 
@@ -12,16 +14,22 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
 from central_server.store import CentralStore
+from central_server.node_enrollment import NodeEnrollment
 from heartbeat_node.store import valid_id
 from shared.events import LAB_ID, parse_utc
 
 MAX_BODY = 1_048_576
 
 
-def create_app(directory: Path, *, store: CentralStore | None = None) -> FastAPI:
+def create_app(directory: Path, *, store: CentralStore | None = None,
+               allow_local_http_enrollment: bool = False) -> FastAPI:
     repository = store or CentralStore(directory)
+    enrollment = NodeEnrollment(repository)
     app = FastAPI(title="Lab Monitor Central", version="1")
     app.state.store = repository
+    app.state.node_enrollment = enrollment
+    app.state.allow_local_http_enrollment = allow_local_http_enrollment
+    enrollment_attempts: dict[str, deque[float]] = defaultdict(deque)
 
     def bearer(request: Request) -> str:
         header = request.headers.get("authorization", "")
@@ -102,6 +110,70 @@ def create_app(directory: Path, *, store: CentralStore | None = None) -> FastAPI
     @app.get("/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
+
+    def enrollment_rate_limit(request: Request) -> None:
+        address = request.client.host if request.client else "unknown"
+        now = time.monotonic()
+        bucket = enrollment_attempts[address]
+        while bucket and now - bucket[0] > 60:
+            bucket.popleft()
+        if len(bucket) >= 12:
+            raise HTTPException(429, "enrollment request rate exceeded")
+        bucket.append(now)
+
+    def require_enrollment_tls(request: Request) -> None:
+        if request.url.scheme == "https":
+            return
+        if allow_local_http_enrollment and request.client and request.client.host in {"127.0.0.1", "::1", "testclient"}:
+            return
+        raise HTTPException(400, "HTTPS is required for heartbeat enrollment")
+
+    @app.post("/api/v1/node-enrollment/redeem")
+    async def redeem_node_enrollment(request: Request) -> dict[str, str]:
+        require_enrollment_tls(request)
+        enrollment_rate_limit(request)
+        body = await json_body(request)
+        if set(body) != {"schema_version", "laboratory_id", "enrollment_code", "node_id", "request_id", "csr_pem"} or body.get("schema_version") != 1:
+            raise HTTPException(400, "invalid enrollment request")
+        lab_id = body.get("laboratory_id")
+        if not isinstance(lab_id, str) or not LAB_ID.fullmatch(lab_id):
+            raise HTTPException(400, "invalid laboratory ID")
+        try:
+            return enrollment.redeem(lab_id, body["enrollment_code"], body["node_id"], body["csr_pem"], body["request_id"])
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from None
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/v1/nodes/certificate/renew")
+    async def renew_node_certificate(request: Request) -> dict[str, str]:
+        require_enrollment_tls(request)
+        enrollment_rate_limit(request)
+        body = await json_body(request)
+        try:
+            lab_id, node_id = node_identity(request, body)
+            if set(body) != {"schema_version", "laboratory_id", "node_id", "csr_pem"}:
+                raise HTTPException(400, "invalid renewal request")
+            return enrollment.renew(lab_id, node_id, body["csr_pem"])
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from None
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.get("/api/v1/pki/ca.pem")
+    def public_ca() -> Response:
+        if not enrollment.ca_cert_path.is_file():
+            raise HTTPException(404, "public CA certificate unavailable")
+        return Response(enrollment.ca_cert_path.read_bytes(), media_type="application/x-pem-file",
+                        headers={"Cache-Control": "public, max-age=300"})
+
+    @app.get("/api/v1/pki/crl.pem")
+    def certificate_revocation_list() -> Response:
+        path = enrollment.directory / "crl.pem"
+        if not path.is_file():
+            raise HTTPException(404, "certificate revocation list unavailable")
+        return Response(path.read_bytes(), media_type="application/x-pem-file",
+                        headers={"Cache-Control": "public, max-age=300"})
 
     @app.post("/api/v1/node/events", include_in_schema=False)
     @app.post("/api/v1/nodes/events/batch")
