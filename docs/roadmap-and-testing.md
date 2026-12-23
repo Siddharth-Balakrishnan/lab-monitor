@@ -66,9 +66,31 @@ When genuine Intel hardware is available, repeat architecture-specific build, in
 
 Verify node and central persistent volumes through container recreation, restart, upgrades, and interrupted writes without destructive volume cleanup. Run prolonged network outage, restart, acknowledgment-loss, deduplication, and recovery checks. Confirm no historical loss or duplicate records.
 
-## Phase 7B — production signing and release preparation
+## Phase 7B.1 — centralized laboratory management (implemented on feature branch; review pending)
 
-Provision and protect production signing credentials outside the repository. Verify trusted key distribution and rotation, reproducible Linux bundles, native Windows installer output, and each macOS architecture only after its 7A.3 gate passes. Ensure the stable manifest lists only validated artifacts. Test online and offline verification and document release rollback.
+Add single-administrator dashboard workflows for laboratory create/edit/retirement, unique node registration and credential rotation, and expected device counts. Persist mutable configuration by atomic JSON replacement and update the live central process without routine restarts. Retirement must revoke node submissions while preserving laboratory/device metadata and all JSONL history. Expected counts are informational and must never create placeholder devices. No production demo data.
+
+Gate: authentication and CSRF on every mutation; safe lowercase lab IDs; no duplicate node/lab identity; secrets hashed at rest and shown once; state survives restart; retirement prevents node authentication but does not change history bytes; dashboard catalog polling surfaces changes. Current implementation addresses this gate; branch tests and review remain to be reported.
+
+## Phase 7B.2 — single-administrator password and session hardening (not started)
+
+Retain one administrator. Add an established secure password hash, password change and recovery CLI, revocation of browser sessions after credential changes, CSRF coverage, login throttling, and safe migration from the current admin bearer-token credential. No RBAC or multiple administrator accounts.
+
+## Phase 7B.3 — authenticated heartbeat-node enrollment (not started)
+
+Use expiring, single-use, lab/node-scoped provisioning codes. Each node creates its private key and CSR locally; CAI validates and signs a constrained server identity with permitted SANs. Keep the CA private key protected on CAI. Support node certificate rotation, renewal, and revocation. Route all nodes through the shared central ingress; do not create per-lab public hosts.
+
+## Phase 7B.4 — authenticated agent enrollment (not started)
+
+Use expiring, revocable, lab-scoped bounded-use codes to issue unique device credentials for stable device UUIDs. Retries must be idempotent; enforce rate limits and authorization. No unauthenticated self-registration. Protect credentials at rest and support revocation without deleting history.
+
+## Phase 7B.5 — universal signed distribution and native install modes (not started)
+
+Build one bootstrap per distribution channel and one immutable signed artifact per validated version/platform/architecture, never one artifact per lab/device. Support agent and heartbeat-node install modes, authenticated CA trust provisioning, systemd/Windows Service/LaunchDaemon, and verified offline transfer. Preserve identity/history on upgrade and history on uninstall. Docker is optional for heartbeat nodes. Do not advertise unsupported Windows/macOS artifacts or claim macOS shutdown validation.
+
+## Phase 7B.6 — CAI deployment preparation (not started; no live changes authorized)
+
+Prepare an operator runbook for dedicated persistent volumes, least-exposure loopback Nginx/Compose bindings, and Cloudflare routes: ingest host for node forwarding and authenticated provisioning only; admin host for dashboard/admin APIs; distribution host for verified release material only. Include exact commands, dashboard fields, secret handling, health/backup checks, atomic rollout and rollback. Never serve secrets or repository internals. This work does not authorize changes to CAI, Cloudflare, DNS, firewall, host services, or existing pilot volumes.
 
 ## Phase 7C — CAI server deployment
 

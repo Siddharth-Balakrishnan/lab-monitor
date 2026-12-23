@@ -78,6 +78,14 @@ def install_dashboard(app, store: CentralStore) -> None:
             raise HTTPException(401, "session expired")
         return current
 
+    async def checked_form(request: Request) -> dict:
+        current = session(request)
+        form = await request.form()
+        submitted = str(form.get("csrf", ""))
+        if not secrets.compare_digest(submitted, current.csrf):
+            raise HTTPException(403, "invalid request token")
+        return dict(form)
+
     def html(request: Request, name: str, **values) -> HTMLResponse:
         current = session(request)
         body = templates.get_template(name).render(request=request, csrf=current.csrf, zone=zone_name, path=request.url.path, catalog_revision=store.catalog_revision(), **values)
@@ -182,6 +190,58 @@ def install_dashboard(app, store: CentralStore) -> None:
         for lab in labs:
             lab["counts"] = {status: sum(device["laboratory_id"] == lab["laboratory_id"] and device["status"] == status for device in devices) for status in ("ONLINE", "SHUTDOWN", "UNREACHABLE", "UNKNOWN", "NEVER SEEN")}
         return html(request, "laboratories.html", labs=labs)
+
+    @router.post("/laboratories/create")
+    async def create_laboratory(request: Request):
+        form = await checked_form(request)
+        try:
+            expected = int(str(form.get("expected_device_count", "")))
+            token = store.create_laboratory(str(form.get("laboratory_id", "")).strip(),
+                                            str(form.get("name", "")),
+                                            str(form.get("node_id", "")).strip(), expected)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        lab_id = str(form.get("laboratory_id", "")).strip()
+        response = html(request, "node-credential-once.html", lab=store.lab(lab_id), token=token,
+                        operation="New laboratory and node registered")
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
+
+    @router.post("/laboratories/{lab_id}/update")
+    async def update_laboratory(request: Request, lab_id: str):
+        await checked_form(request)
+        form = await request.form()
+        try:
+            store.update_laboratory(lab_id, name=str(form.get("name", "")),
+                                    expected_device_count=int(str(form.get("expected_device_count", ""))))
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return RedirectResponse(f"/laboratories/{lab_id}", status_code=303)
+
+    @router.post("/laboratories/{lab_id}/retire")
+    async def retire_laboratory(request: Request, lab_id: str):
+        form = await checked_form(request)
+        if form.get("confirm") != "RETIRE":
+            raise HTTPException(400, "type RETIRE to confirm laboratory retirement")
+        try:
+            store.retire_laboratory(lab_id)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return RedirectResponse(f"/laboratories/{lab_id}", status_code=303)
+
+    @router.post("/laboratories/{lab_id}/node/rotate-token")
+    async def rotate_node_token(request: Request, lab_id: str):
+        form = await checked_form(request)
+        if form.get("confirm") != "ROTATE":
+            raise HTTPException(400, "type ROTATE to confirm node credential rotation")
+        try:
+            token = store.rotate_node_token(lab_id)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        response = html(request, "node-credential-once.html", lab=store.lab(lab_id), token=token,
+                        operation="Node credential rotated")
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        return response
 
     @router.get("/laboratories/{lab_id}")
     def laboratory(request: Request, lab_id: str):

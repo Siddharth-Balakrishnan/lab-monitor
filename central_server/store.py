@@ -7,6 +7,8 @@ import hashlib
 import hmac
 import io
 import json
+import secrets
+import shutil
 import threading
 import time
 from datetime import timedelta
@@ -60,6 +62,14 @@ class CentralStore:
             if not isinstance(lab, dict) or lab.get("laboratory_id") != lab_id or lab.get("node_id") != entry.get("node_id"):
                 raise ValueError("invalid laboratory metadata")
             self.labs[lab_id] = lab
+            # The credential registry is the commit point for a lab. If the
+            # metadata write was interrupted after registry replacement, finish
+            # the retirement marker from that durable authority on recovery.
+            retired_at = entry.get("retired_at")
+            if retired_at and not lab.get("retired_at"):
+                lab = {**lab, "retired_at": retired_at}
+                atomic_json(lab_dir / "laboratory.json", lab)
+                self.labs[lab_id] = lab
             self.devices[lab_id] = {}
             self.events[lab_id] = {}
             self.fingerprints[lab_id] = {}
@@ -96,7 +106,106 @@ class CentralStore:
 
     def authenticate_node(self, lab_id: str, node_id: str, token: str) -> bool:
         entry = self.credentials["nodes"].get(lab_id)
-        return isinstance(entry, dict) and entry.get("node_id") == node_id and isinstance(entry.get("token_hash"), str) and hmac.compare_digest(entry["token_hash"], digest(token))
+        return (isinstance(entry, dict) and entry.get("node_id") == node_id
+                and not entry.get("retired_at") and isinstance(entry.get("token_hash"), str)
+                and hmac.compare_digest(entry["token_hash"], digest(token)))
+
+    def create_laboratory(self, lab_id: str, name: str, node_id: str, expected_device_count: int) -> str:
+        """Atomically register a lab and node credential; return its one-time token."""
+        if not LAB_ID.fullmatch(lab_id) or not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
+            raise ValueError("invalid laboratory identifier or name")
+        node_id = valid_id(node_id)
+        if type(expected_device_count) is not int or not 0 <= expected_device_count <= 10_000:
+            raise ValueError("expected device count must be between 0 and 10000")
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            if lab_id in self.labs or any(item.get("node_id") == node_id for item in self.credentials["nodes"].values()):
+                raise ValueError("laboratory or node is already registered")
+            lab_dir = self._lab_dir(lab_id)
+            if lab_dir.exists():
+                raise ValueError("laboratory storage path already exists")
+            metadata = {"schema_version": 1, "laboratory_id": lab_id, "name": name.strip(),
+                        "node_id": node_id, "expected_device_count": expected_device_count,
+                        "created_at": self.now(), "retired_at": None,
+                        "last_node_heartbeat_at": None, "last_snapshot_generated_at": None}
+            atomic_json(lab_dir / "laboratory.json", metadata)
+            (lab_dir / "devices").mkdir(mode=0o700)
+            credentials = json.loads(json.dumps(self.credentials))
+            credentials["nodes"][lab_id] = {"node_id": node_id, "token_hash": digest(token), "retired_at": None}
+            try:
+                atomic_json(self.directory / "credentials.json", credentials)
+            except OSError:
+                # atomic_json may have completed os.replace before a directory
+                # fsync error. Inspect the durable registry before cleanup.
+                try:
+                    persisted = read_json(self.directory / "credentials.json")
+                except (OSError, ValueError):
+                    raise
+                committed = persisted.get("nodes", {}).get(lab_id) if isinstance(persisted, dict) else None
+                if not isinstance(committed, dict) or committed.get("token_hash") != digest(token):
+                    if not isinstance(committed, dict):
+                        shutil.rmtree(lab_dir, ignore_errors=True)
+                    raise
+            self.credentials = credentials
+            self.labs[lab_id] = metadata
+            self.devices[lab_id] = {}
+            self.events[lab_id] = {}
+            self.fingerprints[lab_id] = {}
+            self.snapshot_complete[lab_id] = False
+            return token
+
+    def update_laboratory(self, lab_id: str, *, name: str, expected_device_count: int) -> dict[str, Any]:
+        if not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
+            raise ValueError("invalid laboratory name")
+        if type(expected_device_count) is not int or not 0 <= expected_device_count <= 10_000:
+            raise ValueError("expected device count must be between 0 and 10000")
+        with self.lock:
+            current = self.labs.get(lab_id)
+            if current is None:
+                raise ValueError("laboratory not found")
+            if current.get("retired_at"):
+                raise ValueError("retired laboratories cannot be edited")
+            updated = {**current, "name": name.strip(), "expected_device_count": expected_device_count}
+            atomic_json(self._lab_dir(lab_id) / "laboratory.json", updated)
+            self.labs[lab_id] = updated
+            return dict(updated)
+
+    def rotate_node_token(self, lab_id: str) -> str:
+        """Revoke the old node token and return its replacement exactly once."""
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            entry = self.credentials["nodes"].get(lab_id)
+            if not isinstance(entry, dict) or entry.get("retired_at"):
+                raise ValueError("active laboratory node not found")
+            credentials = json.loads(json.dumps(self.credentials))
+            credentials["nodes"][lab_id]["token_hash"] = digest(token)
+            atomic_json(self.directory / "credentials.json", credentials)
+            self.credentials = credentials
+        return token
+
+    def retire_laboratory(self, lab_id: str) -> dict[str, Any]:
+        """Revoke node access and mark the lab retired, retaining all history."""
+        with self.lock:
+            current = self.labs.get(lab_id)
+            entry = self.credentials["nodes"].get(lab_id)
+            if current is None or not isinstance(entry, dict):
+                raise ValueError("laboratory not found")
+            if current.get("retired_at"):
+                return dict(current)
+            retired_at = self.now()
+            credentials = json.loads(json.dumps(self.credentials))
+            credentials["nodes"][lab_id]["token_hash"] = None
+            credentials["nodes"][lab_id]["retired_at"] = retired_at
+            # The credential state is authoritative, so a partial metadata
+            # write failure still immediately revokes the node and survives restart.
+            atomic_json(self.directory / "credentials.json", credentials)
+            updated = {**current, "retired_at": retired_at}
+            self.credentials = credentials
+            self.labs[lab_id] = updated
+            atomic_json(self._lab_dir(lab_id) / "laboratory.json", updated)
+            self.node_seen_mono.pop(lab_id, None)
+            self.snapshot_complete[lab_id] = False
+            return dict(updated)
 
     def authenticate_admin(self, token: str) -> bool:
         stored = self.credentials.get("admin_hash")
@@ -217,7 +326,7 @@ class CentralStore:
     def lab(self, lab_id: str) -> dict[str, Any]:
         with self.lock:
             result = dict(self.labs[lab_id])
-            result["node_status"] = "ONLINE" if self.node_online(lab_id) else "UNREACHABLE"
+            result["node_status"] = "RETIRED" if result.get("retired_at") else "ONLINE" if self.node_online(lab_id) else "UNREACHABLE"
             result["device_count"] = len(self.devices[lab_id])
             return result
 
@@ -238,13 +347,21 @@ class CentralStore:
 
     def summary(self) -> dict[str, int]:
         with self.lock:
-            devices = [self.device(lab, device) for lab in self.devices for device in self.devices[lab]]
-            return {"laboratories": len(self.labs), "nodes_online": sum(self.node_online(lab) for lab in self.labs), "nodes_unreachable": sum(not self.node_online(lab) for lab in self.labs), "devices": len(devices), **{key.lower().replace(" ", "_"): sum(device["status"] == key for device in devices) for key in ("ONLINE", "SHUTDOWN", "UNREACHABLE", "UNKNOWN", "NEVER SEEN")}}
+            active_labs = [lab for lab in self.labs if not self.labs[lab].get("retired_at")]
+            devices = [self.device(lab, device) for lab in active_labs for device in self.devices[lab]]
+            return {"laboratories": len(active_labs), "nodes_online": sum(self.node_online(lab) for lab in active_labs), "nodes_unreachable": sum(not self.node_online(lab) for lab in active_labs), "devices": len(devices), **{key.lower().replace(" ", "_"): sum(device["status"] == key for device in devices) for key in ("ONLINE", "SHUTDOWN", "UNREACHABLE", "UNKNOWN", "NEVER SEEN")}}
 
     def catalog_revision(self) -> str:
         """Stable change marker for browser views of lab/device membership."""
         with self.lock:
-            catalog = "\n".join(f"{lab_id}/{device_id}" for lab_id in sorted(self.labs) for device_id in sorted(self.devices[lab_id]))
+            catalog = json.dumps({
+                "laboratories": [{"id": lab_id, "name": self.labs[lab_id].get("name"),
+                                  "expected": self.labs[lab_id].get("expected_device_count"),
+                                  "retired": bool(self.labs[lab_id].get("retired_at"))}
+                                 for lab_id in sorted(self.labs)],
+                "devices": [[lab_id, device_id] for lab_id in sorted(self.labs)
+                            for device_id in sorted(self.devices[lab_id])],
+            }, sort_keys=True, separators=(",", ":"))
             return hashlib.sha256(catalog.encode("utf-8")).hexdigest()[:16]
 
     def query_events(self, *, lab_id: str | None = None, device_id: str | None = None, name: str | None = None, operating_system: str | None = None, event_type: str | None = None, from_at: str | None = None, to_at: str | None = None, power_session_id: str | None = None) -> list[dict[str, Any]]:

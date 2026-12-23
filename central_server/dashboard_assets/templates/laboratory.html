@@ -1,1 +1,31 @@
-{% extends "base.html" %}{% from "macros.html" import timestamp_heading %}{% block title %}{{ lab.name }}{% endblock %}{% block heading %}{{ lab.name }}{% endblock %}{% block content %}<p class="page-intro">{{ lab.laboratory_id }} · Node <span class="status" data-node="{{ lab.laboratory_id }}" data-status="{{ lab.node_status }}">{{ lab.node_status }}</span> · Last heartbeat <time data-node-heartbeat="{{ lab.laboratory_id }}">{{ lab.last_node_heartbeat_at|local }}</time></p><section class="panel"><div class="section-head"><h2>Computers</h2><a href="/computers?laboratory_id={{ lab.laboratory_id }}">Open filtered table</a></div>{% if devices %}<div class="table-wrap"><table><thead><tr><th>Computer</th><th>OS</th><th>Current status</th><th>{{ timestamp_heading("Last startup", zone, "tip-lab-startup") }}</th><th>{{ timestamp_heading("Last shutdown notification", zone, "tip-lab-shutdown") }}</th></tr></thead><tbody>{% for device in devices %}<tr><td><a href="/computers/{{ lab.laboratory_id }}/{{ device.device_id }}">{{ device.name }}</a><small>{{ device.system_hostname or 'Hostname unavailable' }}</small></td><td>{{ device.operating_system or '—' }}</td><td><span class="status" data-device="{{ device.device_id }}" data-status="{{ device.status }}">{{ device.status }}</span>{% if device.status == 'UNKNOWN' %}<small>Last known: {{ device.last_known_status or '—' }}</small>{% endif %}</td><td>{{ device.last_startup|local }}</td><td>{{ device.last_shutdown|local }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="empty">No computers are registered in this laboratory.</p>{% endif %}</section>{% endblock %}
+{% extends "base.html" %}
+{% from "macros.html" import timestamp_heading %}
+{% block title %}{{ lab.name }}{% endblock %}
+{% block heading %}{{ lab.name }}{% endblock %}
+{% block content %}
+<p class="page-intro">{{ lab.laboratory_id }} · Heartbeat node <span class="status" data-node="{{ lab.laboratory_id }}" data-status="{{ lab.node_status }}">{{ lab.node_status }}</span> · Last heartbeat <time data-node-heartbeat="{{ lab.laboratory_id }}">{{ lab.last_node_heartbeat_at|local }}</time></p>
+
+<section class="panel management-panel">
+  <div class="section-head"><h2>Laboratory and node management</h2><span class="mono">Node UUID: {{ lab.node_id }}</span></div>
+  {% if lab.retired_at %}
+  <p class="retirement-note">This laboratory was retired {{ lab.retired_at|local }}. Node authentication is revoked. Existing computer metadata and event history remain available.</p>
+  {% else %}
+  <form class="management-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/update">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Laboratory name<input name="name" required maxlength="255" value="{{ lab.name }}"></label>
+    <label>Expected computers<input name="expected_device_count" type="number" min="0" max="10000" value="{{ lab.expected_device_count if lab.expected_device_count is defined else 0 }}" required></label>
+    <button type="submit">Save laboratory settings</button>
+  </form>
+  <div class="node-actions">
+    <form class="lifecycle-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/node/rotate-token"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Type ROTATE to replace the node credential<input name="confirm" required pattern="ROTATE" maxlength="6" autocomplete="off"></label><button class="quiet" type="submit">Rotate node credential</button></form>
+    <form class="lifecycle-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/retire"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Type RETIRE to revoke node access and preserve history<input name="confirm" required pattern="RETIRE" maxlength="6" autocomplete="off"></label><button class="danger" type="submit">Retire laboratory</button></form>
+  </div>
+  {% endif %}
+  <p>Registered computers: {{ lab.device_count }} / {{ lab.expected_device_count if lab.expected_device_count is defined else 'not set' }} expected.</p>
+</section>
+
+<section class="panel">
+  <div class="section-head"><h2>Computers</h2><a href="/computers?laboratory_id={{ lab.laboratory_id }}">Open filtered table</a></div>
+  {% if devices %}<div class="table-wrap"><table><thead><tr><th>Computer</th><th>OS</th><th>Current status</th><th>{{ timestamp_heading("Last startup", zone, "tip-lab-startup") }}</th><th>{{ timestamp_heading("Last shutdown notification", zone, "tip-lab-shutdown") }}</th></tr></thead><tbody>{% for device in devices %}<tr><td><a href="/computers/{{ lab.laboratory_id }}/{{ device.device_id }}">{{ device.name }}</a><small>{{ device.system_hostname or 'Hostname unavailable' }}</small></td><td>{{ device.operating_system or '—' }}</td><td><span class="status" data-device="{{ device.device_id }}" data-status="{{ device.status }}">{{ device.status }}</span>{% if device.status == 'UNKNOWN' %}<small>Last known: {{ device.last_known_status or '—' }}</small>{% endif %}</td><td>{{ device.last_startup|local }}</td><td>{{ device.last_shutdown|local }}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="empty">No computers are registered in this laboratory.</p>{% endif %}
+</section>
+{% endblock %}

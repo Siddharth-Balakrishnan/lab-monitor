@@ -6,6 +6,8 @@ Lab Monitor is a file-based laboratory computer monitor. Each computer records p
 
 Phase 7A.1 provides a three-laboratory local Docker topology and one-Ubuntu-computer pilot. See [Linux pilot preparation](docs/linux-pilot-preparation.md). The local pilot is not a college-wide deployment. No CAI deployment has been made.
 
+Phase 7B.1 adds single-administrator laboratory and heartbeat-node management to the central dashboard, including expected device counts, credential rotation, and history-preserving retirement. This is a development branch checkpoint, not a CAI deployment. See [laboratory management](docs/laboratory-management.md).
+
 ## Design documents
 
 - [Technical specification](docs/technical-spec.md)
