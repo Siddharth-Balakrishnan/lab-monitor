@@ -1,0 +1,14 @@
+name: macOS Intel portable tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  macos-intel:
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv run --python 3.12 --extra installer --extra test pytest -q tests/test_phase6.py
+      - run: uv run --python 3.12 --extra installer python -c 'from agent.platforms.macos.boot import MacOSPowerSession; p=MacOSPowerSession(); assert p.boot_id().startswith("macos:"); assert p.boot_timestamp().endswith("Z")'
+      - run: /usr/bin/plutil -lint installers/macos/edu.rit.labmonitor.agent.plist
+      - run: uname -m

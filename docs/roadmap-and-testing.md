@@ -1,6 +1,6 @@
 # Development roadmap and validation strategy
 
-The phases below are sequential delivery gates. Phases 0 through 3 have been implemented; Phase 4 requires explicit approval. Every gate reports changed files, executed tests and results, limitations, approval decisions, and recommended next steps.
+The phases below are sequential delivery gates. Phases 0 through 6 portable implementation are complete. The Phase 7 work packages below are a roadmap only and require explicit user approval before work begins. Every gate reports changed files, executed tests and results, limitations, approval decisions, and recommended next steps.
 
 ## Phase 0 — foundation (complete)
 
@@ -36,15 +36,81 @@ Implement Windows Service integration with native SCM preshutdown handling and v
 
 Tests: Windows VM/hardware poweroff/restart, Fast Startup, hibernate, update/restart, abrupt power loss, and shutdown time budget. Build and validate installer on Windows; record OS build, artifact, and test evidence.
 
-## Phase 6 — macOS Intel support
+## Phase 6 — macOS preparation (portable implementation accepted; release gates open)
 
-Prototype a system-context shutdown signal first. Implement macOS boot identity adapter and LaunchDaemon, plus terminal install/uninstall scripts and Intel-compatible package only after native hook feasibility is established. Gate: distinguish actual shutdown/restart from launchd stop and update, or explicitly document that confirmed shutdown cannot be captured and obtain a revised requirement before claiming full support.
+The existing implementation/build preparation targets Intel x86_64 only. Revised scope adds native Apple Silicon arm64 as the primary hardware target while retaining x86_64. No new macOS implementation is approved yet. Each future architecture requires its own self-contained offline runtime/dependency bundle, signed artifact, bootstrap selection, matching native build/CI, LaunchDaemon validation, and power-event evidence. Neither architecture is production-ready.
 
-Tests: native Intel macOS boot without login, shutdown/restart, sleep/wake, launchd restart, offline behavior, persistence, install/upgrade/uninstall, and package validation. Linux tests do not satisfy this gate.
+Shutdown feasibility remains unresolved: investigate a reliable system-context signal or authoritative retrospective evidence before claiming confirmed shutdown. Native Apple Silicon is primary; actual Intel compatibility testing is scheduled when Intel hardware is available. Linux tests do not satisfy either native gate.
 
-## Phase 7 — deployment and reliability
+## Phase 7A.1 — native Linux validation (pilot partly passed; lifecycle pending)
 
-Add Docker Compose for lab node and central with persistent volumes, health checks, scoped credentials, and CAI server deployment instructions. Run multi-machine/multi-lab and long-outage simulations. Gate: no data loss or duplicate history under interrupted upload/acknowledgment, node and central restarts, prolonged disconnection, and recovery. Review TLS, permissions, token rotation, backup/restore, bounded file growth for state/logs, and dashboard access. External deployment requires separate approval.
+One Ubuntu x86_64 0.6.1 pilot has user-reported native evidence for install/service startup, service restart without event changes, node outage/recovery, real reboot, and offline normal shutdown/power-on followed by successful asynchronous event recovery. The user-reported and read-only node/central verification is recorded in `linux-pilot-validation.md`; 0.6.2 is a local development-signed artifact prepared for the upgrade path. Still pending: authorized upgrade and uninstall/reinstall data-preservation tests, direct agent-to-node-to-central comparison from the restricted local agent store, cancelled `PrepareForShutdown(true)` behavior, unexpected power-loss recovery, production TLS, and validation on other declared Linux releases. These outstanding checks must not be represented as passed from portable tests. Do not use this evidence to infer Windows/macOS support or broader lab rollout.
+
+## Phase 7A.2 — shared LAN pilot infrastructure and Windows installer preparation (approved)
+
+Prepare direct college-LAN routes, internal DNS, stable server addressing, trusted-CA HTTPS, and actual VLAN/client-isolation reachability checks. Keep runtime traffic independent of public DNS, Internet, VPNs, and tunnels. Continue Windows x86-64 PyInstaller/Inno Setup implementation and native build preparation for the confirmed Windows 11 x86-64 test computer. Validate SCM behavior, automatic startup before login, shutdown/preshutdown handling, Fast Startup enabled and disabled, sleep/hibernate, abrupt VM power loss, offline recovery, ACLs, upgrade, and uninstall. Do not claim support until native results pass. The public installer and admin domains are not heartbeat endpoints. This phase does not authorize LAN listener activation, firewall/trust-store mutation, or remote installation; request approval before those actions.
+
+## Phase 7A.3A — Apple Silicon implementation and packaging
+
+After separate approval, add native arm64 runtime and dependency bundling, LaunchDaemon and terminal installer integration, self-contained offline package, signed release manifest selection, bootstrap detection, and architecture-specific native CI/build validation. No target Mac may need Rosetta, Docker, Python, Homebrew, Git, or development tools. First investigate genuine shutdown evidence. Do not fabricate events or silently change the schema.
+
+## Phase 7A.3B — native Apple Silicon hardware validation
+
+On the available M1 macOS 26.5.1 host, with separate approval for privileged install and power operations, validate service-before-login, identity, permissions, diagnostics, TLS/heartbeat, offline persistence/recovery, service restart, sleep/wake, logout, shutdown/restart, upgrade, uninstall, and the shutdown evidence mechanism. The reported OS is a test environment, not a supported-version claim. Resolve shutdown feasibility before release approval.
+
+## Phase 7A.3C — Intel compatibility validation
+
+When genuine Intel hardware is available, repeat architecture-specific build, install, runtime, dependency, LaunchDaemon, network, persistence, upgrade/removal, and power tests. Do not infer Intel compatibility from arm64 or portable tests. Keep x86_64 unadvertised until its own release gate passes.
+
+## Phase 7A.4 — Docker persistence and reliability validation
+
+Verify node and central persistent volumes through container recreation, restart, upgrades, and interrupted writes without destructive volume cleanup. Run prolonged network outage, restart, acknowledgment-loss, deduplication, and recovery checks. Confirm no historical loss or duplicate records.
+
+## Phase 7B.1 — centralized laboratory management (implemented on feature branch; review pending)
+
+Add single-administrator dashboard workflows for laboratory create/edit/retirement, unique node registration and credential rotation, and expected device counts. Persist mutable configuration by atomic JSON replacement and update the live central process without routine restarts. Retirement must revoke node submissions while preserving laboratory/device metadata and all JSONL history. Expected counts are informational and must never create placeholder devices. No production demo data.
+
+Gate: authentication and CSRF on every mutation; safe lowercase lab IDs; no duplicate node/lab identity; secrets hashed at rest and shown once; state survives restart; retirement prevents node authentication but does not change history bytes; dashboard catalog polling surfaces changes. Current implementation addresses this gate; branch tests and review remain to be reported.
+
+## Phase 7B.2 — single-administrator password and session hardening (implemented; local dashboard review pending)
+
+Retain one administrator. Add an established secure password hash, password change and recovery CLI, revocation of browser sessions after credential changes, CSRF coverage, login throttling, and safe migration from the current admin bearer-token credential. No RBAC or multiple administrator accounts.
+
+Implemented: Argon2id password storage, hidden CLI initialization/recovery prompts, atomic migration from `admin_hash` at successful login, dashboard password change with session revocation, login throttling, nonce/CSRF protection, and Settings for the dashboard, ingest, and distribution origins. Ingest domain changes stage per-node authenticated migration with TLS-verified prepare, explicit activation, durable node rollback state, offline retry, and typed rollback. Automated coverage added; real HTTPS proxy/TLS/domain changes and interactive browser review remain gates. See `docs/phase-7b2-admin-auth-settings.md`.
+
+## Phase 7B.2.1 — dashboard UI refinement (implemented on `feature/phase-7b2-1-ui-7b3-enrollment`; browser review pending)
+
+Settings remain a separate route with matching two-card desktop and stacked mobile layouts, theme-aware fields and inline accessible eye controls. Computer details use three ON/OFF/unknown duration cards, a known-time-only share bar, and a connected event timeline with matched intervals and explicit unknown gaps. Duration pairing is sorted by event time and power session, bounded to onboarding, and deduplicated. Cache-busted packaged assets and corresponding UI/calculation tests are included. Actual browser rendering and screenshots remain a mandatory local pilot review gate.
+
+## Phase 7B.3 — authenticated heartbeat-node enrollment (portable implementation; native/deployment gates pending)
+
+Use expiring single-use lab-scoped provisioning codes. The dashboard can register a lab without a placeholder node UUID/token, configure the approved hostname, issue/revoke a 10-minute code, show certificate state/expiration, and explicitly authorize a replacement. A node creates its UUID, P-256 key, CSR and request ID locally; exact retries are idempotent. Central checks CSR signature/key/CN/one exact DNS SAN and signs a seven-day server certificate using the established `cryptography` X.509 library. Node service has Uvicorn TLS cert/key support and a Linux CLI enrollment/renewal workflow. CA initialization is an explicit CLI step, not run on the personal pilot or in tests outside temporary directories. Central stores a hashed code/token, public cert metadata and signed CRL; no CA key is sent to nodes. Automatic renewal, signed CRL delivery and enrolled-agent CRL validation are now present, with stale/invalid data failing network requests closed. Legacy agents remain CA-only for compatibility. Secure production CA custody, native supervisor/host/TLS/mDNS checks and Phase 7B.5 trust/bootstrap work remain gates. See [heartbeat-node enrollment](heartbeat-node-enrollment.md).
+
+## Phase 7B.4 — authenticated agent enrollment (accepted; checkpoint 1ba35c4)
+
+The dashboard issues hashed, expiring, lab-scoped device codes with configurable maximum uses and a one-time no-store display. The agent persists a stable UUID/request ID before contacting only its assigned heartbeat node. Central and node coordinate an authenticated prepare → local credential persistence/authentication → central commit flow; pending commits survive node restart. Exact retries preserve identity and token, mismatched payload retries fail, and prepared use reservations serialize concurrent requests. The node stages credential rotation so the old token remains valid until the new token is used. Retirement revokes central authentication and queues node revocation while preserving history/onboarding metadata. Existing-device re-enrollment codes must target one UUID and have a one-use cap. Raw codes are not permanent credentials. Phase 7B.5 integrates the Linux development installer with that flow; Windows/macOS universal modes and production trust distribution remain release gates.
+
+Validation: baseline 172; latest full suite 185 passed, 26 existing third-party deprecation warnings. See `docs/heartbeat-node-enrollment.md` for request flow, CLI, failure states, CRL freshness, node replacement history warnings, and production CA custody plan. Development CA fixtures are isolated; no CA was initialized in the genuine pilot. The local central image was rebuilt/recreated only against its existing volume after a mode-0600 outside-repository backup and byte-identical JSONL verification. Native renewal supervisor behavior, secure bulk recovery from a lost node, retired-device reactivation and lab transfer, persistent rate limiting, production TLS/CA custody, and actual browser visual verification remain gates.
+
+## Phase 7B.5 — universal signed distribution and native install modes (active on feature/phase-7b5-universal-installer)
+
+Linux x86_64 development implementation is in progress: signed Python-free POSIX bootstrap (OpenSSL 3 is the pre-runtime verifier), bundled Python 3.12 and offline wheels, trusted central discovery for agent enrollment, and separate native systemd agent/node service installers. Windows and macOS artifacts remain unavailable and are not advertised. Native Linux installer lifecycle and LAN validation remain outstanding. Release readiness requires full tests, archive/signature/offline verification, and local dashboard review; no public release or CAI changes occur here.
+
+## Phase 7B.6 — CAI deployment preparation (not started; no live changes authorized)
+
+Prepare an operator runbook for dedicated persistent volumes, least-exposure loopback Nginx/Compose bindings, and Cloudflare routes: ingest host for node forwarding and authenticated provisioning only; admin host for dashboard/admin APIs; distribution host for verified release material only. Include exact commands, dashboard fields, secret handling, health/backup checks, atomic rollout and rollback. Never serve secrets or repository internals. This work does not authorize changes to CAI, Cloudflare, DNS, firewall, host services, or existing pilot volumes.
+
+## Phase 7C — CAI server deployment
+
+Prepare and review Nginx/TLS configuration for `lab.cai-server.site` and `admin-lab.cai-server.site`, static immutable release hosting, protected dashboard proxy, persistent central storage, health checks, backups, and atomic release promotion. Deployment, DNS, firewall, and public exposure each require explicit approval.
+
+## Phase 7D — pilot installation and rollout
+
+After the native and release gates pass, install on an approved disposable or pilot lab cohort. Verify enrollment, dashboards, historical export, offline resilience, upgrades, backup/restore, and removal while retaining logs. Expand in stages only after reviewing pilot evidence and obtaining approval.
+
+## Pre-rollout dashboard and RIT Virtusa pilot preparation
+
+Before laboratory rollout, the central computer details view shows centrally calculated ON, OFF, and unknown durations since persisted onboarding, event-to-event duration badges, and an ON/OFF proportion of classified time. These values are derived from the complete stored power-event history, clamped to onboarding, and leave missing/ambiguous intervals unknown. They are not physical power measurements or daily uptime. The planned `RIT Virtusa COE Lab` identifier is `rit-virtusa`, with 11 Ubuntu PCs on CAI server infrastructure. See `docs/rit-virtusa-deployment.md`; no lab registration or agent installation is performed by that document.
 
 ## Test layers and evidence
 
@@ -58,7 +124,7 @@ Do not equate mocked shutdown callbacks with native shutdown validation. Preserv
 
 ## Design risks to resolve early
 
-- macOS LaunchDaemon has no established reliable user-space shutdown hook in this design. Phase 6 requires a feasibility prototype and possibly a product decision.
+- macOS user-space shutdown feasibility remains unresolved for both Apple Silicon arm64 and Intel x86_64; Phase 7A.3A/3B/3C are separate release gates. The current Intel adapter does not infer shutdown from SIGTERM or classify an old session as unexpected without evidence. Apple Silicon does not remove this limitation.
 - Windows Fast Startup/hibernate may complicate a stable power-session identifier. Validate against the actual OS behavior before shipping.
 - `logind` can be absent or configured with a shorter delay window. Linux must degrade visibly and preserve history without false confirmations.
 - JSONL scanning and ID-index rebuild cost grows with history. Start with bounded batches and monthly files; measure before introducing derived indexes. Never replace source files with an index as historical authority.

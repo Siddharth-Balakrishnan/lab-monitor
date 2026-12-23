@@ -11,11 +11,14 @@ from rich.progress import Progress, BarColumn, TextColumn
 import questionary
 
 from agent.diagnostics import Check
-from installer.core import Plan
+from installer.core import Plan, paths
 
 
 def console() -> Console:
-    return Console(force_terminal=os.environ.get('LAB_MONITOR_FORCE_COLOR') == '1' or None)
+    forced = os.environ.get('LAB_MONITOR_FORCE_COLOR') == '1'
+    reduced = os.environ.get('LAB_MONITOR_REDUCED_COLOR') == '1'
+    truecolor = forced or os.environ.get('COLORTERM', '').lower() in {'truecolor', '24bit'}
+    return Console(force_terminal=forced or None, color_system='256' if reduced else 'truecolor' if truecolor else None)
 
 
 def header(out: Console, bundle: Path, *, plain: bool = False) -> None:
@@ -49,15 +52,17 @@ def checks(out: Console, items: list[Check]) -> None:
 
 
 def summary(out: Console, plan: Plan) -> None:
+    data, app = paths(plan.system)
     lines = [f'Computer: {plan.display_name} ({plan.system_hostname})', f'Laboratory: {plan.laboratory_id}',
              f'Node: {plan.heartbeat_node_url}', f'Device UUID: {plan.device_id}', f'Version: {plan.version}',
-             'Application: /opt/lab-monitor', 'Persistent data: /var/lib/lab-monitor',
+             f'Trusted node CA: {plan.ca_bundle or "System trust store"}',
+             f'Application: {app}', f'Persistent data: {data}',
              'Action: upgrade' if plan.upgrade else 'Action: new installation']
     out.print(Panel('\n'.join(lines), title='Installation summary', border_style='#2479a8'))
 
 
 def choose(title: str, choices: list[str]) -> str | None:
-    return questionary.select(title, choices=choices, use_shortcuts=False).ask()
+    return questionary.select(title, choices=choices, use_shortcuts=False, pointer='❯', qmark='›').ask()
 
 
 def ask_text(title: str, default: str = '') -> str | None:
@@ -69,7 +74,7 @@ def confirm(title: str, default: bool = False) -> bool | None:
 
 
 def installation_progress(out: Console, operation) -> None:
-    stages = ['Stopping existing service if needed', 'Creating persistent directories and ownership', 'Installing application files', 'Installing dependencies from local wheelhouse', 'Saving machine configuration', 'Registering systemd service', 'Starting systemd service']
+    stages = ['Stopping existing service if needed', 'Creating persistent directories and ownership', 'Installing root-managed Python runtime', 'Installing application files', 'Installing dependencies from local wheelhouse', 'Validating application as service account', 'Saving machine configuration', 'Registering native service', 'Starting native service']
     with Progress(TextColumn('{task.description}'), BarColumn(), TextColumn('{task.completed}/{task.total}'), console=out) as progress:
         task = progress.add_task('Preparing installation', total=len(stages))
         done = set()

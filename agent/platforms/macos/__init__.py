@@ -1,0 +1,1 @@
+"""Intel macOS platform support."""

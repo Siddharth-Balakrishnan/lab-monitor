@@ -77,11 +77,151 @@ class NodeStore:
                 atomic_json(device_dir / "device.json", metadata)
 
     def authenticate(self, device_id: str, token: str) -> bool:
-        digest = self.credentials["devices"].get(device_id)
-        return isinstance(digest, str) and hmac.compare_digest(digest, token_hash(token))
+        value = self.credentials["devices"].get(device_id)
+        supplied = token_hash(token)
+        if isinstance(value, str):
+            return hmac.compare_digest(value, supplied)
+        if not isinstance(value, dict):
+            return False
+        active = value.get("active")
+        pending = value.get("pending")
+        if isinstance(active, str) and hmac.compare_digest(active, supplied):
+            return True
+        if isinstance(pending, str) and hmac.compare_digest(pending, supplied):
+            with self.lock:
+                credentials = json.loads(json.dumps(self.credentials))
+                current = credentials["devices"].get(device_id)
+                if isinstance(current, dict) and current.get("pending") == supplied:
+                    current.update(active=supplied, pending=None, confirmed_at=utc_now())
+                    current.pop("previous", None)
+                    atomic_json(self.directory / "credentials.json", credentials)
+                    self.credentials = credentials
+                    acknowledgements = read_json(self.directory / "credential-acks.json", {"schema_version": 1, "items": {}})
+                    acknowledgements["items"][device_id] = supplied
+                    atomic_json(self.directory / "credential-acks.json", acknowledgements)
+            return True
+        return False
+
+    def register_enrolled_device(self, device_id: str, credential: str, metadata: dict[str, Any], *, replace_existing: bool = False) -> str:
+        """Add a device or stage a second credential without removing the old one."""
+        device_id = valid_id(device_id)
+        supplied = token_hash(credential)
+        if metadata.get("laboratory_id") != self.lab_id or metadata.get("device_id") != device_id:
+            raise ValueError("enrollment identity mismatch")
+        with self.lock:
+            existing = self.credentials["devices"].get(device_id)
+            credentials = json.loads(json.dumps(self.credentials))
+            if existing is None:
+                credentials["devices"][device_id] = supplied
+                state = "active"
+            else:
+                active = existing if isinstance(existing, str) else existing.get("active")
+                pending = existing.get("pending") if isinstance(existing, dict) else None
+                if active == supplied or pending == supplied:
+                    state = "pending" if pending == supplied else "active"
+                elif not replace_existing:
+                    raise ValueError("device already enrolled; replacement was not authorized")
+                else:
+                    credentials["devices"][device_id] = {"active": active, "pending": supplied}
+                    state = "pending"
+            if existing is None:
+                # Registry replacement is the commit point. Startup recovers a
+                # missing device.json from the credential ID and event files.
+                atomic_json(self.directory / "credentials.json", credentials)
+                self.credentials = credentials
+            elif (state == "pending" and isinstance(existing, str)) or (
+                    state == "pending" and isinstance(existing, dict)
+                    and existing.get("pending") != supplied):
+                atomic_json(self.directory / "credentials.json", credentials)
+                self.credentials = credentials
+            device_dir = self._device_dir(device_id)
+            prior = read_json(device_dir / "device.json", {})
+            merged = {**prior, **metadata, "credential_state": state}
+            atomic_json(device_dir / "device.json", merged)
+            self.devices[device_id] = merged
+            self.events.setdefault(device_id, [])
+            self.event_ids.setdefault(device_id, {})
+            return state
+
+    def credential_matches(self, device_id: str, credential: str) -> bool:
+        value = self.credentials["devices"].get(valid_id(device_id))
+        supplied = token_hash(credential)
+        if isinstance(value, str):
+            return hmac.compare_digest(value, supplied)
+        return isinstance(value, dict) and any(isinstance(value.get(key), str)
+                                                and hmac.compare_digest(value[key], supplied)
+                                                for key in ("active", "pending"))
+
+    def mark_enrollment_pending(self, device_id: str, request_id: str) -> None:
+        path = self.directory / "device-enrollments.json"
+        state = read_json(path, {"schema_version": 1, "items": {}})
+        existing = state["items"].get(request_id)
+        if existing and existing.get("device_id") != device_id:
+            raise ValueError("enrollment request ID collision")
+        state["items"][request_id] = {"device_id": device_id, "state": "pending_central"}
+        atomic_json(path, state)
+        metadata = dict(self.devices[device_id])
+        metadata["central_enrollment_state"] = "pending"
+        atomic_json(self._device_dir(device_id) / "device.json", metadata)
+        self.devices[device_id] = metadata
+
+    def pending_enrollments(self) -> list[dict[str, str]]:
+        state = read_json(self.directory / "device-enrollments.json", {"schema_version": 1, "items": {}})
+        return [{"request_id": request_id, "device_id": row["device_id"]}
+                for request_id, row in state.get("items", {}).items()
+                if isinstance(row, dict) and row.get("state") == "pending_central"]
+
+    def complete_enrollment_commit(self, request_id: str) -> None:
+        path = self.directory / "device-enrollments.json"
+        state = read_json(path, {"schema_version": 1, "items": {}})
+        row = state.get("items", {}).get(request_id)
+        if not isinstance(row, dict) or row.get("state") != "pending_central":
+            return
+        row["state"] = "committed"
+        row["committed_at"] = utc_now()
+        atomic_json(path, state)
+        device_id = row["device_id"]
+        metadata = dict(self.devices[device_id])
+        metadata["central_enrollment_state"] = "committed"
+        atomic_json(self._device_dir(device_id) / "device.json", metadata)
+        self.devices[device_id] = metadata
+
+    def retire_device_local(self, device_id: str) -> bool:
+        device_id = valid_id(device_id)
+        with self.lock:
+            if device_id not in self.devices:
+                return False
+            credentials = json.loads(json.dumps(self.credentials))
+            credentials["devices"].pop(device_id, None)
+            atomic_json(self.directory / "credentials.json", credentials)
+            self.credentials = credentials
+            metadata = dict(self.devices[device_id])
+            metadata.update(retired_at=utc_now(), credential_state="revoked")
+            atomic_json(self._device_dir(device_id) / "device.json", metadata)
+            self.devices[device_id] = metadata
+            return True
+
+    def pending_credential_acks(self) -> dict[str, str]:
+        state = read_json(self.directory / "credential-acks.json", {"schema_version": 1, "items": {}})
+        return dict(state.get("items", {})) if isinstance(state, dict) else {}
+
+    def clear_credential_ack(self, device_id: str, value: str) -> None:
+        with self.lock:
+            state = read_json(self.directory / "credential-acks.json", {"schema_version": 1, "items": {}})
+            if state.get("items", {}).get(device_id) != value:
+                return
+            state["items"].pop(device_id, None)
+            atomic_json(self.directory / "credential-acks.json", state)
 
     def authenticate_admin(self, token: str) -> bool:
         return hmac.compare_digest(self.credentials["admin_hash"], token_hash(token))
+
+    def set_central_url(self, url: str) -> None:
+        """Durably update only the node's central ingress origin."""
+        with self.lock:
+            updated = {**self.config, "central_url": url.rstrip("/")}
+            atomic_json(self.directory / "config.json", updated)
+            self.config = updated
 
     def _update_device(self, device_id: str, source: dict[str, Any], *, heartbeat_at: str | None = None) -> None:
         metadata = dict(self.devices[device_id])
@@ -147,7 +287,9 @@ class NodeStore:
             metadata = dict(self.devices[device_id])
             heartbeat = self.heartbeats.get(device_id)
             latest_session, shutdown = self._latest_session(device_id)
-            if heartbeat and self.monotonic() - heartbeat["monotonic"] <= self.threshold:
+            if metadata.get("retired_at"):
+                status = "RETIRED"
+            elif heartbeat and self.monotonic() - heartbeat["monotonic"] <= self.threshold:
                 status = "ONLINE"
             elif shutdown and (not heartbeat or heartbeat["power_session_id"] == latest_session):
                 status = "SHUTDOWN"

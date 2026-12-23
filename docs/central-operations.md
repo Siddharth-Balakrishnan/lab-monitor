@@ -1,5 +1,17 @@
 # Phase 3 central server and multi-laboratory synchronization
 
+## Automated heartbeat-node enrollment
+
+Register a laboratory through Dashboard → Laboratories without a node UUID to leave it pending for automated enrollment. Enter the expected computer count. On its detail page set the exact internal DNS hostname and generate a short-lived code. The code appears once in an authenticated no-store page. Replacing an active node requires a typed confirmation; it revokes the prior bearer only when new enrollment completes. Full local Linux workflow, API formats, CA custody, limitations and recovery semantics are in [heartbeat-node-enrollment.md](heartbeat-node-enrollment.md).
+
+On a protected future central host, initialize its node CA once after approved key custody and storage backup:
+
+```sh
+lab-monitor-central --data-dir /var/lib/lab-monitor-central init-node-ca --common-name 'Lab Monitor Node CA'
+```
+
+This command refuses overwrite, prints only the public certificate path, and stores the private CA key plus enrollment derivation seed under `<data-dir>/pki/` with restrictive permissions. Do not run this against the live local pilot or use generated keys as production credentials. The public CA endpoint is `GET /api/v1/pki/ca.pem`; the signed public CRL is `GET /api/v1/pki/crl.pem`. Central currently uses a single process, atomic JSON files and a directory lock. It does not have distributed rate limiting or automatic agent-side CRL enforcement.
+
 The central server accepts laboratory-node traffic only. Computer agents still talk to their assigned laboratory node. No dashboard frontend or external deployment exists in Phase 3.
 
 ## Native local setup
@@ -7,7 +19,7 @@ The central server accepts laboratory-node traffic only. Computer agents still t
 Use Python 3.12+ and `uv sync --extra linux --extra node --extra central --extra test`. Keep data and token files in private directories. Example with two labs and four simulated computers:
 
 ```sh
-uv run lab-monitor-central --data-dir ./central-data init --admin-token-file ./secrets/central-admin
+uv run lab-monitor-central --data-dir ./central-data init
 uv run lab-monitor-node --data-dir ./node-1 init --lab LAB-01 --admin-token-file ./secrets/node-1-admin
 uv run lab-monitor-node --data-dir ./node-2 init --lab LAB-02 --admin-token-file ./secrets/node-2-admin
 uv run lab-monitor-node --data-dir ./node-1 show
@@ -30,7 +42,59 @@ The central CLI also provides `--version`, `list-labs`, `list-devices`, and `sta
 
 ## Authentication and transport
 
-`central-data/credentials.json` stores SHA-256 hashes of randomly generated admin and per-node tokens; the plaintext token files are mode 0600 and held by the administrator/node. Each node token is bound to a laboratory and stable node UUID. The central API rejects another laboratory ID even if a valid node token is presented. Administrative GET endpoints use the separate central admin token. Bearer secrets never appear in responses, URLs, or application logs.
+New central initialization prompts for one administrator password without echo. It is stored with Argon2id; use `recover-admin` with the service stopped to set a replacement. Older `admin_hash` credentials are migrated on the first successful browser/API administrator login. Existing per-node token hashes and node-scoped bearer authentication remain separate and compatible. The HTTP API still accepts bearer authentication for administrative API clients; the dashboard uses opaque, in-memory browser sessions and never exposes its bearer credential to JavaScript. See [Phase 7B.2 administrator and settings operations](phase-7b2-admin-auth-settings.md).
+
+### RIT Virtusa COE Lab provisioning
+
+Planned laboratory: **RIT Virtusa COE Lab**, ID **`rit-virtusa`**, 11 Ubuntu PCs, CAI server infrastructure. Lowercase IDs are accepted by the shared validator and used verbatim as filesystem directory names after full validation. No lab is created by this documentation.
+
+Use service-owned data directories and an administrator-only secret directory. Stop the process that owns each data directory before running its CLI, because the server holds an exclusive lock:
+
+```sh
+CENTRAL_DATA=/var/lib/lab-monitor-central
+NODE_DATA=/var/lib/lab-monitor/nodes/rit-virtusa
+SECRETS=/root/lab-monitor-secrets/rit-virtusa
+sudo install -d -o root -g root -m 0700 "$SECRETS"
+
+# First-time initialization only. Enter the one administrator password at
+# hidden prompts. Keep central-data and this operator session protected.
+sudo lab-monitor-central --data-dir "$CENTRAL_DATA" init
+
+# First-time node initialization only. Its administrator credential is node-local.
+sudo lab-monitor-node --data-dir "$NODE_DATA" init --lab rit-virtusa \
+  --admin-token-file "$SECRETS/node-admin.token"
+NODE_ID=$(sudo lab-monitor-node --data-dir "$NODE_DATA" show |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["node_id"])')
+
+# Stop central before changing its credential/laboratory files.
+sudo systemctl stop lab-monitor-central.service
+sudo lab-monitor-central --data-dir "$CENTRAL_DATA" add-lab \
+  --lab rit-virtusa --name 'RIT Virtusa COE Lab' --node-id "$NODE_ID" \
+  --token-file "$SECRETS/rit-virtusa-central.token"
+# Copy this per-node central credential to a restricted file in NODE_DATA,
+# then configure the node while it is stopped.
+sudo install -o root -g lab-monitor-node -m 0640 \
+  "$SECRETS/rit-virtusa-central.token" "$NODE_DATA/central-credential"
+sudo systemctl stop lab-monitor-node-rit-virtusa.service
+sudo lab-monitor-node --data-dir "$NODE_DATA" configure-central \
+  --url https://<central-internal-host> \
+  --credential-file "$NODE_DATA/central-credential"
+sudo systemctl start lab-monitor-central.service
+sudo systemctl start lab-monitor-node-rit-virtusa.service
+```
+
+The unit names and central URL above are deployment examples; use the names configured on the CAI server. Keep the central administrator token only in the central admin workflow. The node receives only its own node-to-central credential; every computer receives a separate device token.
+
+To rotate the single administrator token, choose a new protected output path (the CLI refuses to overwrite it), stop central, rotate, restart, verify the new token, then remove the old plaintext token copy:
+
+```sh
+sudo systemctl stop lab-monitor-central.service
+sudo lab-monitor-central --data-dir "$CENTRAL_DATA" rotate-admin-token \
+  --token-file "$SECRETS/central-admin-rotated-2026-12.token"
+sudo systemctl start lab-monitor-central.service
+```
+
+This compatibility command replaces the administrator password with a random value stored in the specified protected file. Prefer `recover-admin` for a human-chosen password entered through hidden prompts. No additional administrator account is created. Restarting central invalidates browser sessions.
 
 Node-to-central production URLs require HTTPS with certificate verification. The node CLI permits loopback HTTP for local tests; `--allow-local-http` additionally allows the internal Compose service name `central` **only for local Compose testing**. Use a trusted TLS reverse proxy or equivalent for actual deployment. Bind service ports to loopback by default and protect token files and volumes. Do not use multi-worker Uvicorn with one data directory.
 
@@ -67,9 +131,15 @@ Historical query parameters: `laboratory_id`, `device_id`, `name` (hostname or d
 
 Node liveness is measured from server-side receipt with a monotonic clock. When a node expires, all its devices become `UNKNOWN`; their separate `last_known_status` remains visible. After a central restart, stored timestamps do not restore live availability. A new complete, fresh node snapshot is required. `ONLINE` also expires based on the device's age at snapshot generation plus elapsed time since generation. Historical event batches never change live status. Missing heartbeats never create shutdown events.
 
+Each central device metadata file persists `onboarded_at`. Newly seen devices use the central server's first observation time (first accepted event or completed snapshot) as this boundary. Existing repositories without the field are upgraded atomically using the earliest stored event as the known-history boundary; a never-seen legacy registration uses its first recovered central observation. The details-page ON/OFF totals are calculated from the complete stored event list, clamped to this boundary. ON intervals require a session startup paired to that session's normal shutdown, an unexpected-shutdown event's last-known-active checkpoint, or a current ONLINE snapshot for the same ongoing session. OFF intervals require a normal OS shutdown notification followed by a later startup. All other time is shown as unknown. Overlap and duplicate event IDs cannot increase totals. Times are derived from OS notifications/boot timestamps and do not measure physical power state; no daily uptime is computed.
+
 ## Docker Compose and CAI server preparation
 
 `infrastructure/compose.yaml` defines a central service and one lab node with separate named persistent volumes and health checks. `compose.multi-lab.yaml` adds a second independent node volume/port for local integration. Copy `central.env.example` to `infrastructure/.env` for loopback bindings, build images with `docker compose -f infrastructure/compose.yaml build`, and provision each volume using `docker compose run --rm` with the corresponding CLI before starting services. For local Compose testing, configure each node's central URL as `http://central:8100` using `--allow-local-http`. Keep generated plaintext token files in restricted storage and remove extra copies from shared volumes after provisioning.
+
+For the prepared three-laboratory local pilot (`LAB-LINUX`, `LAB-MAC`, `LAB-TEST`), use `docs/linux-pilot-preparation.md` and `infrastructure/compose.pilot.yaml`. Central `add-lab` remains an offline/maintenance CLI and requires central to be stopped under its exclusive data lock. A device is dynamically added to central when an authorized event or node snapshot is accepted.
+
+Phase 7B.1 adds authenticated dashboard management for creating a laboratory and binding its unique node UUID, editing the display name and expected device count, rotating a node credential, and retiring a lab. These durable JSON changes update the running central process and do not require routine restart. A fresh node credential is displayed once and only its hash is stored by central. Rotation takes effect immediately; update the node's restricted credential file before expecting it to reconnect. Retirement revokes node requests and preserves all lab/device/event history. Retired labs remain queryable and are excluded from active summary counts. Expected device counts never create device records. Read [laboratory management](laboratory-management.md) for steps, authentication boundaries, and recovery considerations. Node-local `add-device`/`retire-device` remain maintenance CLI actions that currently require stopping their node process.
 
 For a later CAI server deployment, allocate persistent filesystem or Docker volumes separately for each node and central repository; back them up together with credential hashes and keep original agent histories on the computers. Place the central and node APIs behind authenticated TLS, configure DNS and firewall rules through the server administrator, choose one Uvicorn worker per data directory, verify restore and volume lifecycle, and validate native Linux shutdown behavior first. **No CAI deployment, public endpoint, DNS change, or firewall change was performed in Phase 3.**
 

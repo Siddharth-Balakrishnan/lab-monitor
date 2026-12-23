@@ -1,1 +1,31 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign in · Lab Monitor</title><link rel="stylesheet" href="/assets/dashboard.css"></head><body class="login-body"><main class="login-card"><div class="brand"><span class="brand-mark">LM</span><span>LAB MONITOR</span></div><p class="eyebrow">ADMINISTRATOR ACCESS</p><h1>Sign in</h1><p>Enter the central administrator credential.</p>{% if error %}<p class="form-error" role="alert">Credential invalid or too many attempts. Try again later.</p>{% endif %}<form method="post" action="/login"><input type="hidden" name="nonce" value="{{ nonce }}"><label for="credential">Administrator credential</label><input id="credential" name="credential" type="password" autocomplete="current-password" required autofocus><button class="primary" type="submit">Sign in</button></form></main></body></html>
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Sign in · Lab Monitor</title>
+  <link rel="stylesheet" href="/assets/dashboard.css?v={{ asset_version }}">
+  <script defer src="/assets/dashboard.js?v={{ asset_version }}"></script>
+</head>
+<body class="login-body">
+  <main class="login-card">
+    <div class="brand"><span class="brand-mark">LM</span><span>LAB MONITOR</span></div>
+    <p class="eyebrow">ADMINISTRATOR ACCESS</p>
+    <h1>Sign in</h1>
+    <p>Use the single central administrator password.</p>
+    {% if error %}<p class="form-error" role="alert">Password is incorrect, too long, or sign-in attempts are temporarily limited.</p>{% endif %}
+    <form method="post" action="/login">
+      <input type="hidden" name="nonce" value="{{ nonce }}">
+      <label for="credential">Administrator password</label>
+      <div class="password-control">
+        <input id="credential" name="credential" type="password" autocomplete="current-password" maxlength="1024" required autofocus>
+        <button class="password-toggle" type="button" aria-label="Show administrator password" aria-pressed="false">
+          <svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.3-6 9.5-6 9.5 6 9.5 6-3.3 6-9.5 6-9.5-6-9.5-6Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <svg class="eye-closed" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18M10.6 6.2A10.8 10.8 0 0 1 12 6c6.2 0 9.5 6 9.5 6a16 16 0 0 1-3.1 3.7M6.2 6.3C3.8 8 2.5 12 2.5 12s3.3 6 9.5 6c1 0 1.9-.2 2.7-.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>
+        </button>
+      </div>
+      <button class="primary" type="submit">Sign in</button>
+    </form>
+  </main>
+</body>
+</html>

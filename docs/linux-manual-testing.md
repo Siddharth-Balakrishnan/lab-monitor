@@ -27,6 +27,10 @@ Check `systemctl status lab-monitor.service`, `sudo ls -l /var/lib/lab-monitor`,
 
 `lab-monitor --version`, `status`, `config show`, `config set-name NAME`, `events list`, `events export --format csv --output /tmp/events.csv`, and `doctor` are available. `config show` redacts the credential path; commands do not print credential contents. For development, set `LAB_MONITOR_DATA_DIR` or use `--data-dir <path>`.
 
+## Later native Ubuntu pilot evidence
+
+The earlier Phase 1 procedure above was a planned validation checklist. A later 0.6.1 personal Ubuntu pilot has now reported native service-restart, node outage/recovery, real reboot, and offline normal shutdown/power-on synchronization results. See [Phase 7A.1 native Linux pilot validation](linux-pilot-validation.md) for evidence boundaries, the separate 93-test portable result, and lifecycle commands still pending approval. Unexpected power-loss recovery and cancelled logind shutdown requests remain unverified.
+
 ## Evidence and limitations
 
 Record distro, systemd/logind version, Python version, boot IDs, event IDs and timestamps, service journal, and whether a delay inhibitor was held. Verify actual shutdown time budget and whether a canceled shutdown request can produce a notification. `PrepareForShutdown(true)` marks an OS-initiated shutdown request; behavior for every cancellation path remains unproven. The service writes locally and attempts bounded upload before releasing the inhibitor. Never use this procedure on the developer's active machine without explicit approval.

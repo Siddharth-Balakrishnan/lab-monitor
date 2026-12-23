@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Heartbeat node enrollment code{% endblock %}
+{% block heading %}Heartbeat node enrollment code{% endblock %}
+{% block content %}
+<section class="panel credential-once">
+  <h2>One-time enrollment code</h2>
+  <p>For {{ lab.name }} ({{ lab.laboratory_id }}) · approved hostname <span class="mono">{{ details.hostname }}</span></p>
+  <p>This code expires at {{ details.expires_at|local }}. It is shown once; keep it out of screenshots and logs.</p>
+  <label for="node-enrollment-code">Enrollment code</label>
+  <textarea id="node-enrollment-code" readonly rows="2" spellcheck="false">{{ code }}</textarea>
+  {% if details.replacement_recovery == 'drained' %}<p class="success-inline">The previous node reported zero pending historical records before replacement.</p>{% elif details.replacement_recovery == 'old_node_unavailable_history_may_be_unrecovered' %}<p class="warning-inline">The previous node was unreachable. Any history still on its disk cannot be recovered through the revoked credential.</p>{% endif %}
+  <a class="button-link quiet" href="/laboratories/{{ lab.laboratory_id }}">Return to laboratory</a>
+</section>
+{% endblock %}

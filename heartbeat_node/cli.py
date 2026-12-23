@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import secrets
 import logging
+import getpass
+import socket
 from uuid import uuid4
 from urllib.parse import urlparse
 from logging.handlers import RotatingFileHandler
@@ -19,7 +22,7 @@ from agent.storage.lock import AgentLock
 from heartbeat_node.api import create_app
 from heartbeat_node.store import token_hash, valid_id
 from heartbeat_node.forwarding import ForwardingState
-from shared.events import LAB_ID
+from shared.events import LAB_ID, utc_now
 from agent.core.logging import JsonFormatter
 
 
@@ -78,6 +81,22 @@ def add_device(directory: Path, device_id: str, token_file: Path) -> None:
     atomic_json(credential_path, credentials)
 
 
+def retire_device(directory: Path, device_id: str) -> None:
+    """Revoke node authentication while preserving device files and events."""
+    device_id = valid_id(device_id)
+    credential_path = directory / "credentials.json"
+    credentials = read_json(credential_path)
+    if not isinstance(credentials, dict) or device_id not in credentials.get("devices", {}):
+        raise ValueError("device is not enrolled")
+    del credentials["devices"][device_id]
+    atomic_json(credential_path, credentials)
+    device_path = directory / "devices" / device_id / "device.json"
+    metadata = read_json(device_path, {})
+    if isinstance(metadata, dict) and metadata.get("device_id") == device_id:
+        metadata["retired_at"] = utc_now()
+        atomic_json(device_path, metadata)
+
+
 def configure_central(directory: Path, url: str, credential_file: Path, *, allow_local_http: bool = False) -> None:
     parsed = urlparse(url)
     if parsed.scheme != "https" and not (parsed.scheme == "http" and (parsed.hostname in {"localhost", "127.0.0.1", "::1"} or allow_local_http and parsed.hostname == "central")):
@@ -99,6 +118,8 @@ def configure_central(directory: Path, url: str, credential_file: Path, *, allow
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lab-monitor-node")
+    from agent import __version__
+    parser.add_argument("--version", action="version", version=f"lab-monitor-node {__version__}")
     parser.add_argument("--data-dir", type=Path, default=Path(os.environ.get("LAB_MONITOR_NODE_DATA_DIR", "./node-data")))
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init")
@@ -108,10 +129,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     add = commands.add_parser("add-device")
     add.add_argument("--device-id", required=True)
     add.add_argument("--token-file", type=Path, required=True)
+    retire = commands.add_parser("retire-device")
+    retire.add_argument("--device-id", required=True)
     central = commands.add_parser("configure-central")
     central.add_argument("--url", required=True)
     central.add_argument("--credential-file", type=Path, required=True)
     central.add_argument("--allow-local-http", action="store_true", help="local Compose testing only")
+    enroll = commands.add_parser("enroll", help="enroll this heartbeat node using a one-time administrator code")
+    enroll.add_argument("--lab", required=True)
+    enroll.add_argument("--central-url", required=True)
+    enroll.add_argument("--hostname", default=socket.getfqdn())
+    enroll.add_argument("--allow-local-http", action="store_true", help="loopback development testing only")
+    renew = commands.add_parser("renew-certificate", help="renew the node TLS certificate using its current node credential")
+    renew.add_argument("--central-url")
     commands.add_parser("show")
     serve = commands.add_parser("serve")
     serve.add_argument("--host", default="127.0.0.1")
@@ -125,9 +155,29 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "add-device":
             with AgentLock(args.data_dir / "node.lock"):
                 add_device(args.data_dir, args.device_id, args.token_file)
+        elif args.command == "retire-device":
+            with AgentLock(args.data_dir / "node.lock"):
+                retire_device(args.data_dir, args.device_id)
         elif args.command == "configure-central":
             with AgentLock(args.data_dir / "node.lock"):
                 configure_central(args.data_dir, args.url, args.credential_file, allow_local_http=args.allow_local_http)
+        elif args.command == "enroll":
+            if not LAB_ID.fullmatch(args.lab):
+                raise ValueError("invalid laboratory ID")
+            from heartbeat_node.enrollment import enroll_node
+            code = getpass.getpass("Single-use heartbeat enrollment code: ")
+            ensure_directory(args.data_dir)
+            with AgentLock(args.data_dir / "node.lock"):
+                result = enroll_node(args.data_dir, central_url=args.central_url, laboratory_id=args.lab,
+                                     hostname=args.hostname, code=code, allow_local_http=args.allow_local_http)
+            print(f"Enrolled node {result['node_id']} for {result['laboratory_id']}")
+            print(f"TLS certificate expires: {result['certificate_expires_at']}")
+            print("Node credential and private key were saved with restricted local permissions.")
+        elif args.command == "renew-certificate":
+            from heartbeat_node.enrollment import renew_node_certificate
+            with AgentLock(args.data_dir / "node.lock"):
+                result = renew_node_certificate(args.data_dir, args.central_url)
+            print(f"TLS certificate renewed; expires {result['certificate_expires_at']}")
         elif args.command == "show":
             config = read_json(args.data_dir / "config.json")
             if not isinstance(config, dict):
@@ -144,7 +194,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 logger.setLevel(logging.INFO)
                 logger.addHandler(handler)
                 logger.info("heartbeat node starting")
-                uvicorn.run(create_app(args.data_dir), host=args.host, port=args.port, workers=1)
+                config = read_json(args.data_dir / "config.json") or {}
+                cert_file = config.get("tls_cert_file")
+                key_file = config.get("tls_key_file")
+                if bool(cert_file) != bool(key_file):
+                    raise ValueError("both TLS certificate and key must be configured")
+                uvicorn.run(create_app(args.data_dir,
+                                       certificate_restart=lambda: os.kill(os.getpid(), signal.SIGTERM)),
+                            host=args.host, port=args.port, workers=1,
+                            ssl_certfile=cert_file, ssl_keyfile=key_file)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
     return 0

@@ -1,8 +1,14 @@
 # Lab Monitor
 
-Lab Monitor is a planned file-based laboratory computer monitor. Each computer records power-session events in local JSONL, sends them to its laboratory heartbeat node when reachable, and sends periodic heartbeats for live availability. Laboratory nodes forward records and status to a central FastAPI dashboard.
+Lab Monitor is a file-based laboratory computer monitor. Each computer records power-session events in local JSONL, sends them to its laboratory heartbeat node when reachable, and sends periodic heartbeats for live availability. Laboratory nodes forward records and status to a central FastAPI dashboard.
 
-**Current status:** Phase 3 central server and multi-laboratory synchronization are implemented. The dashboard frontend remains Phase 4. See `PROJECT_CONTEXT.md` for the current gate.
+**Current status:** Phases 0–6 portable implementations are present. One Ubuntu 0.6.1 pilot has passed native service restart, node outage/recovery, reboot, and offline normal shutdown/power-on synchronization checks. This validates only the reported personal Ubuntu host and does not close Linux cancellation, unexpected power-loss, production TLS, or lifecycle gates. See `PROJECT_CONTEXT.md` and [Linux pilot validation](docs/linux-pilot-validation.md).
+
+Phase 7A.1 provides a three-laboratory local Docker topology and one-Ubuntu-computer pilot. See [Linux pilot preparation](docs/linux-pilot-preparation.md). The local pilot is not a college-wide deployment. No CAI deployment has been made.
+
+Phase 7B.1 adds single-administrator laboratory and heartbeat-node management to the central dashboard, including expected device counts, credential rotation, and history-preserving retirement. This is a development branch checkpoint, not a CAI deployment. See [laboratory management](docs/laboratory-management.md).
+
+Phase 7B.2 provides one Argon2id administrator, protected browser sessions, recovery, and editable service origins with staged node-ingest migration. Phase 7B.2.1 refines the settings/login forms and event-derived power timeline. Phase 7B.3 adds laboratory-scoped heartbeat enrollment codes, local node key/CSR generation, restricted CA signing, automatic renewal, and signed CRL enforcement for newly enrolled agents. Phase 7B.4 adds hashed bounded-use device enrollment codes, two-hop agent provisioning, targeted credential rotation and history-preserving retirement. These remain development implementations; native LAN/TLS and CA custody gates remain. No production CA or public listener was created. See [administrator and network settings](docs/phase-7b2-admin-auth-settings.md) and [heartbeat-node enrollment and device lifecycle](docs/heartbeat-node-enrollment.md).
 
 ## Design documents
 
@@ -11,12 +17,16 @@ Lab Monitor is a planned file-based laboratory computer monitor. Each computer r
 - [Platform power-event approach](docs/platform-power-events.md)
 - [Roadmap and test strategy](docs/roadmap-and-testing.md)
 - [Linux installation and manual validation](docs/linux-manual-testing.md)
+- [Native Ubuntu pilot validation](docs/linux-pilot-validation.md)
 - [Heartbeat node operations and API](docs/node-operations.md)
 - [Central server operations and API](docs/central-operations.md)
+- [RIT Virtusa COE Lab pilot installation procedure](docs/rit-virtusa-deployment.md)
 
-The agent requires Python 3.12+, `psutil`, `httpx`, and Linux `dbus-next` for logind shutdown notifications. The node and central server use FastAPI and Uvicorn. Persistent storage uses only JSON and JSONL. No Git repository or external deployment has been created.
+Source development requires Python 3.12+, `psutil`, `httpx`, and Linux `dbus-next` for logind shutdown notifications. The Linux 0.6.1 offline bundle includes a relocatable Python 3.12 runtime installed under `/opt/lab-monitor/runtime/`, so a target does not need a separately installed Python. The node and central server use FastAPI and Uvicorn. Persistent storage uses only JSON and JSONL. Git version control is enabled; no external deployment has been made.
 
 For isolated development: `uv sync --extra linux --extra node --extra central --extra test`, then `uv run lab-monitor --version` and `uv run pytest -q`. `lab-monitor --data-dir <path> config init --lab LAB-01 --node-url https://node.example --credential-file <path>` prepares a local identity. The node must provision that device ID, and the central server must provision that node ID before the full sync path is active.
+
+The Phase 7B.4 development enrollment CLI is `lab-monitor --data-dir <agent-data-dir> enroll --lab <LAB_ID> --node-url https://<approved-node-hostname>:8201`. It prompts for the lab's expiring one-time device code without echo. The device UUID/request ID are persisted before network use; the agent contacts only the selected node and verifies its TLS/CRL trust. The universal installer now discovers the approved lab node and trust root through authenticated central HTTPS; native Windows/macOS modes remain unavailable.
 
 ## Web dashboard (Phase 4)
 
@@ -28,4 +38,6 @@ Windows adapter, native SCM service source, PyInstaller specifications, and Inno
 
 ## Phase 5B signed distribution and interactive installer
 
-The Linux offline bundle and signed bootstrap are prepared for an approved release. The eventual command is `curl -fsSL https://lab.cai-server.site/install.sh | sh`; the source template intentionally fails closed until a production verification key is pinned. See [Linux installation](docs/linux-installation.md), [bootstrap](docs/bootstrap-installation.md), [offline USB](docs/offline-usb-installation.md), [release packaging](docs/release-packaging.md), and [release signing](docs/release-signing.md). Windows native builds and real Linux service installation remain validation gates. No CAI deployment was performed.
+The macOS adapter and LaunchDaemon preparation currently target Intel, with no approved macOS release. The available Mac laboratory validation machine is Apple Silicon (arm64), so revised work is planned for separate native arm64 and x86_64 offline bundles without Rosetta or development-tool prerequisites. Both architectures remain blocked on native validation and unresolved genuine-shutdown detection. See [macOS installation preparation](docs/macos-installation.md).
+
+Phase 7B.5 prepares a Linux x86_64 development bundle (0.6.8) with a bundled Python runtime, agent and heartbeat-node wheels, native systemd units, and a signed release manifest. The Python-free POSIX bootstrap verifies signatures and archive integrity before extraction; its source key placeholder fails closed. The public command `curl -fsSL https://lab.cai-server.site/install.sh | sh` is not published or active. Phase 7A.2 Windows/LAN preparation and activation gates are in [the Phase 7A.2 guide](docs/phase-7a2-lan-windows-preparation.md) and [Windows installation](docs/windows-installation.md). See [Linux installation](docs/linux-installation.md), [bootstrap](docs/bootstrap-installation.md), [offline USB](docs/offline-usb-installation.md), [release packaging](docs/release-packaging.md), [release signing](docs/release-signing.md), and the [Phase 7B.5 deployment runbook](docs/phase-7b5-deployment-runbook.md). Windows native service and power behavior and real Linux lifecycle operations remain validation gates. No CAI deployment was performed.

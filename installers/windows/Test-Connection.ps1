@@ -1,4 +1,4 @@
-param([Parameter(Mandatory=$true)][string]$Lab,[Parameter(Mandatory=$true)][string]$Url,[Parameter(Mandatory=$true)][string]$DeviceId,[Parameter(Mandatory=$true)][string]$CredentialFile,[Parameter(Mandatory=$true)][string]$OutputFile)
+param([Parameter(Mandatory=$true)][string]$Lab,[Parameter(Mandatory=$true)][string]$Url,[Parameter(Mandatory=$true)][string]$DeviceId,[Parameter(Mandatory=$true)][string]$CredentialFile,[Parameter(Mandatory=$true)][string]$OutputFile,[string]$CaBundle='')
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $results = [System.Collections.Generic.List[string]]::new()
 function Add($state,$name,$message) { $results.Add("$state $name - $message") }
@@ -8,6 +8,10 @@ try {
   if (-not $token) { throw 'Credential file empty' }
   Add 'PASS' 'credential' 'Credential file readable'
 } catch { Add 'FAIL' 'credential' 'Credential file unavailable'; $token = '' }
+if ($CaBundle) {
+  if (Test-Path -LiteralPath $CaBundle) { Add 'PASS' 'tls-ca-bundle' 'Selected CA bundle is readable' }
+  else { Add 'FAIL' 'tls-ca-bundle' 'Selected CA bundle is unavailable' }
+}
 try {
   $uri = [Uri]$Url
   if ($uri.Scheme -ne 'https' -and -not ($uri.Scheme -eq 'http' -and $uri.Host -in @('localhost','127.0.0.1','::1'))) { throw 'HTTPS required outside loopback' }

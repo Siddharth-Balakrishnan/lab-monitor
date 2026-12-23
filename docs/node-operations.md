@@ -1,5 +1,9 @@
 # Phase 2 heartbeat node operations and API
 
+## Automatic enrollment and TLS
+
+See [heartbeat-node enrollment](heartbeat-node-enrollment.md) for dashboard code issuance, 10-minute expiry, the development Linux CLI, certificate constraints, TLS service options, renewal, and failure/recovery semantics. Enrollment creates the stable node UUID on the node and writes its private P-256 key and central bearer under node data with mode 0600. Uvicorn uses the issued certificate/key when configured. The node retains its JSONL events and forwarding state; central connectivity never gates agent ingestion. No enrollment or key provisioning was run on the live pilot in this phase.
+
 The node is one process for one laboratory. It accepts only provisioned device IDs with their own bearer credentials. Administrative reads use a separate bearer token. It stores history in JSONL, metadata and credentials in JSON, and keeps current heartbeat freshness in memory. Phase 3 adds independent central forwarding; see `central-operations.md`.
 
 ## Native Python start
@@ -14,6 +18,31 @@ uv run --extra node lab-monitor-node --data-dir ./node-data serve --host 127.0.0
 
 `DEVICE_UUID` comes from `lab-monitor config show` on the agent after local initialization. Provisioning refuses duplicates or laboratory reassignment. The generated token files are mode 0600; keep them in administrator-controlled storage, copy each device token to its agent's restricted credential file, and set `credential_file` in that agent's configuration. Restart the node after adding devices so its in-memory registration is refreshed. Never put a token in a shell argument, URL, or log. The admin token is required for `GET /api/v1/devices*`. `init --unreachable-threshold 90` sets the liveness threshold (seconds); restart after changing it.
 
+For planned `rit-virtusa` enrollment, wait until the interactive installer displays its new stable UUID, then provision exactly that UUID on the matching node:
+
+```sh
+DEVICE_UUID='<UUID displayed by installer>'
+sudo systemctl stop lab-monitor-node-rit-virtusa.service
+sudo lab-monitor-node --data-dir /var/lib/lab-monitor/nodes/rit-virtusa \
+  add-device --device-id "$DEVICE_UUID" \
+  --token-file "/root/lab-monitor-secrets/rit-virtusa/device-$DEVICE_UUID.token"
+sudo systemctl start lab-monitor-node-rit-virtusa.service
+```
+
+Securely transfer that token file to the computer and select it in the installer. Never display its contents.
+
+To retire an enrolled development computer, stop/uninstall its agent first so it cannot continue retrying. Stop the laboratory node, revoke only the device credential, and start the node again:
+
+```sh
+DEVICE_UUID='<enrolled UUID>'
+sudo systemctl stop lab-monitor-node-rit-virtusa.service
+sudo lab-monitor-node --data-dir /var/lib/lab-monitor/nodes/rit-virtusa \
+  retire-device --device-id "$DEVICE_UUID"
+sudo systemctl start lab-monitor-node-rit-virtusa.service
+```
+
+`retire-device` removes the device's authentication hash and records a retirement timestamp in its metadata. It does not delete the device directory or any node JSONL history; central history remains unchanged. Once the new snapshot is accepted, the central device becomes `UNKNOWN` because it is no longer present in snapshots; no `RETIRED` availability state is introduced. The retired token file should be removed from administrator staging after revocation. The computer's own historical files remain untouched.
+
 For local HTTP development use `http://127.0.0.1:8000` as the agent node URL. The agent accepts HTTP only for loopback addresses. Production agents require HTTPS with certificate verification. Terminate TLS at a trusted reverse proxy or provide HTTPS at the service boundary; use a hostname that resolves to the proxy, set access controls, and forward bearer headers without logging them. Do not expose plain HTTP beyond a trusted loopback/local test.
 
 ## Docker Compose preparation
@@ -27,6 +56,8 @@ docker compose up -d heartbeat-node
 ```
 
 Copy token files out through an administrator-only workflow, then remove plaintext copies from the node volume after securely storing them; the node retains only hashes in `credentials.json`. Compose uses `/health` for its health check. The image build and CLI smoke test passed; a containerized node service and persistent-volume lifecycle have not been exercised. A production deployment needs TLS, persistent volume backups, and node host permissions reviewed first.
+
+The three-node CAI pilot topology and independent provisioning commands are documented in `linux-pilot-preparation.md`. Since the node process locks its data directory, stop that node before `add-device` or `configure-central`, then start it again. The next status snapshot exposes newly registered devices to central. Do not share admin or device tokens across node instances.
 
 ## HTTP endpoints
 
@@ -62,3 +93,9 @@ The node must run one worker per data directory. Parallel HTTP requests are seri
 ## Phase 5 connection diagnostics
 
 An enrolled agent can call `GET /api/v1/diagnostics/device/{device_id}` with its own bearer credential. This non-mutating endpoint reports the node's central forwarding status and pending event count without generating a heartbeat or historical event. The agent CLI `lab-monitor test --json` checks this endpoint; central outage is a warning for local installation. The node now persists the last successful central status snapshot time in `forwarding-state/state.json` so diagnostics can distinguish recent central contact from an old event acknowledgment.
+
+## Universal installer enrollment (development Linux scope)
+
+Use the Phase 7B.5 signed Linux bundle. The administrator first configures the heartbeat hostname and issues a short-lived heartbeat enrollment code in the central laboratory detail page. The operator selects **Install heartbeat node**, enters the central HTTPS origin and hostname, and supplies the code only at the hidden prompt. Device-agent enrollment is separate and uses a lab-scoped device code. Central discovery supplies the approved node URL and public CA over verified HTTPS; the installer validates node TLS before sending an agent code. Do not use `curl` output, mDNS results, or an arbitrary node certificate as a trust source.
+
+Native systemd activation, LAN access/firewall policy, reboot, renewal-supervisor and node replacement remain separately approved deployment validations.
