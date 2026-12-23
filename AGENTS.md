@@ -12,6 +12,7 @@ Read `README.md`, `PROJECT_CONTEXT.md`, and all files under `docs/` before imple
 - UTC on disk; local timezone only for display. Stable device and event IDs survive retries and renames.
 - Never claim Windows or macOS support is validated from Linux tests. A service runtime must be system-wide or root-managed and traversable/executable by its restricted service account; never depend on an administrator's home directory. No deployment without approval.
 - macOS target bundles must eventually be separate native arm64 and x86_64 offline artifacts with packaged runtimes/dependencies; neither architecture may require Rosetta or target-host development tools. No such new macOS artifact is approved or production-ready yet.
+- Phase 7B.1 laboratory management is implemented on its reviewed development branch. Phase 7B.2 administrator authentication and deployment settings are implemented on `feature/phase-7b2-admin-settings`; local pilot migration/browser verification and user review are pending. Do not begin 7B.3 enrollment until explicit approval.
 
 ## Work pattern
 

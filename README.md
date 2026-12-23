@@ -8,6 +8,8 @@ Phase 7A.1 provides a three-laboratory local Docker topology and one-Ubuntu-comp
 
 Phase 7B.1 adds single-administrator laboratory and heartbeat-node management to the central dashboard, including expected device counts, credential rotation, and history-preserving retirement. This is a development branch checkpoint, not a CAI deployment. See [laboratory management](docs/laboratory-management.md).
 
+Phase 7B.2 is implemented on a review branch: the single administrator uses Argon2id password storage, protected browser sessions, password recovery, and editable service origins with staged node-ingest migration. Local dashboard visual and pilot-volume migration verification are still required; this is not deployed to CAI. See [administrator and network settings](docs/phase-7b2-admin-auth-settings.md).
+
 ## Design documents
 
 - [Technical specification](docs/technical-spec.md)

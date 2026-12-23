@@ -83,6 +83,13 @@ class NodeStore:
     def authenticate_admin(self, token: str) -> bool:
         return hmac.compare_digest(self.credentials["admin_hash"], token_hash(token))
 
+    def set_central_url(self, url: str) -> None:
+        """Durably update only the node's central ingress origin."""
+        with self.lock:
+            updated = {**self.config, "central_url": url.rstrip("/")}
+            atomic_json(self.directory / "config.json", updated)
+            self.config = updated
+
     def _update_device(self, device_id: str, source: dict[str, Any], *, heartbeat_at: str | None = None) -> None:
         metadata = dict(self.devices[device_id])
         event_time = source.get("event_timestamp")

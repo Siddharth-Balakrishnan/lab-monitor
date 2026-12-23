@@ -14,6 +14,7 @@ from uuid import uuid4
 import httpx
 
 from agent.storage.files import read_json
+from central_server.network_settings import validate_origin
 from heartbeat_node.forwarding import ForwardingState
 from heartbeat_node.store import NodeStore
 from shared.events import utc_now
@@ -33,10 +34,16 @@ class HTTPCentralForwarder:
             self.client.close()
 
     def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        return self._post_to(self.url, path, body)
+
+    def _post_to(self, url: str, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        url = validate_origin(url, allow_empty=False)
         token = self.credential_file.read_text(encoding="utf-8").strip()
         if not token:
             raise ValueError("empty central credential")
-        response = self.client.post(self.url + path, json=body, headers={"Authorization": f"Bearer {token}"}, timeout=self.timeout)
+        response = self.client.post(url.rstrip("/") + path, json=body,
+                                    headers={"Authorization": f"Bearer {token}"}, timeout=self.timeout,
+                                    follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         if not isinstance(data, dict) or data.get("schema_version") != 1:
@@ -53,6 +60,31 @@ class HTTPCentralForwarder:
     def send_snapshot(self, body: dict[str, Any]) -> None:
         self._post("/api/v1/nodes/heartbeat", body)
 
+    def migration(self, laboratory_id: str) -> dict[str, Any] | None:
+        response = self._post("/api/v1/nodes/config", {"schema_version": 1,
+                             "laboratory_id": laboratory_id, "node_id": self.node_id})
+        value = response.get("migration")
+        if value is not None and (not isinstance(value, dict) or not isinstance(value.get("migration_id"), str)):
+            raise ValueError("invalid central migration instruction")
+        return value
+
+    def verify_migration_target(self, target_url: str, laboratory_id: str, migration_id: str) -> None:
+        response = self._post_to(target_url, "/api/v1/nodes/config", {
+            "schema_version": 1, "laboratory_id": laboratory_id, "node_id": self.node_id,
+        })
+        migration = response.get("migration")
+        if not isinstance(migration, dict) or migration.get("migration_id") != migration_id:
+            raise ValueError("target ingress did not confirm this migration")
+
+    def acknowledge_migration(self, laboratory_id: str, migration_id: str, state: str,
+                              *, active_url: str | None = None) -> None:
+        body: dict[str, Any] = {"schema_version": 1, "laboratory_id": laboratory_id,
+                                "node_id": self.node_id, "migration_id": migration_id,
+                                "state": state}
+        if active_url is not None:
+            body["active_url"] = active_url
+        self._post("/api/v1/nodes/config/ack", body)
+
 
 class NodeCentralWorker:
     def __init__(self, store: NodeStore, forwarder: HTTPCentralForwarder, *, monotonic: Callable[[], float] = time.monotonic, jitter: Callable[[], float] = random.random):
@@ -68,7 +100,61 @@ class NodeCentralWorker:
         self.events_delay = 2.0
         self.status_interval = store.config.get("central_heartbeat_interval_seconds", 30)
         self.events_interval = store.config.get("forward_interval_seconds", 60)
+        self.next_migration = 0.0
+        self.migration_interval = min(30.0, float(self.status_interval))
+        self.migration_delay = 2.0
         self.logger = logging.getLogger("lab_monitor.node.forwarding")
+
+    def _migration_state(self) -> dict[str, Any]:
+        return read_json(self.store.directory / "forwarding-state" / "domain-migration.json",
+                         {"schema_version": 1, "migration_id": None, "state": "idle"})
+
+    def _save_migration_state(self, state: dict[str, Any]) -> None:
+        from agent.storage.files import atomic_json
+        atomic_json(self.store.directory / "forwarding-state" / "domain-migration.json", state)
+
+    def _process_migration(self) -> None:
+        migration = self.forwarder.migration(self.store.lab_id)
+        if migration is None or migration.get("action") is None:
+            return
+        migration_id = migration["migration_id"]
+        target = migration.get("target_url")
+        if not isinstance(target, str) or not target:
+            raise ValueError("central migration target is missing")
+        local = self._migration_state()
+        if migration["action"] == "prepare":
+            if local.get("migration_id") != migration_id or local.get("state") not in {"prepared", "switched"}:
+                self.forwarder.verify_migration_target(target, self.store.lab_id, migration_id)
+                local = {"schema_version": 1, "migration_id": migration_id,
+                         "state": "prepared", "previous_url": self.store.config.get("central_url"),
+                         "target_url": target}
+                self._save_migration_state(local)
+            self.forwarder.acknowledge_migration(self.store.lab_id, migration_id, "prepared")
+            if migration.get("phase") != "committing":
+                return
+            migration = self.forwarder.migration(self.store.lab_id)
+            if not migration or migration.get("action") != "switch":
+                return
+        if migration["action"] == "switch":
+            local = self._migration_state()
+            if local.get("migration_id") != migration_id or not local.get("previous_url"):
+                raise ValueError("node has no durable migration rollback point")
+            if local.get("state") != "switched":
+                self.store.set_central_url(target)
+                self.forwarder.url = target.rstrip("/")
+                local.update(state="switched", switched_at=utc_now())
+                self._save_migration_state(local)
+            self.forwarder.acknowledge_migration(self.store.lab_id, migration_id, "switched", active_url=target)
+            return
+        if migration["action"] == "rollback":
+            local = self._migration_state()
+            previous = local.get("previous_url") if local.get("migration_id") == migration_id else None
+            if previous:
+                self.store.set_central_url(previous)
+                self.forwarder.url = previous.rstrip("/")
+            self.forwarder.acknowledge_migration(self.store.lab_id, migration_id, "rolled_back")
+            self._save_migration_state({"schema_version": 1, "migration_id": migration_id,
+                                        "state": "rolled_back", "previous_url": previous})
 
     def _snapshot(self) -> list[dict[str, Any]]:
         devices = self.store.all_devices()
@@ -94,6 +180,22 @@ class NodeCentralWorker:
             return
         try:
             now = self.monotonic()
+            configured_url = self.store.config.get("central_url")
+            if isinstance(configured_url, str) and configured_url and hasattr(self.forwarder, "url"):
+                self.forwarder.url = configured_url.rstrip("/")
+            if now >= self.next_migration and callable(getattr(self.forwarder, "migration", None)):
+                try:
+                    self._process_migration()
+                    self.migration_delay = 2.0
+                    self.next_migration = now + self.migration_interval
+                except Exception as exc:
+                    self.logger.warning("central domain migration failed: %s", type(exc).__name__)
+                    migration_state = self._migration_state()
+                    previous_url = migration_state.get("previous_url")
+                    if isinstance(previous_url, str) and previous_url and hasattr(self.forwarder, "url"):
+                        self.forwarder.url = previous_url.rstrip("/")
+                    self.next_migration = now + self.migration_delay * (1 + 0.2 * self.jitter())
+                    self.migration_delay = min(60.0, self.migration_delay * 2)
             if now >= self.next_status:
                 try:
                     for part in self._snapshot():

@@ -46,6 +46,10 @@ def create_app(directory: Path, *, store: CentralStore | None = None) -> FastAPI
             raise HTTPException(401, "node not authorized for laboratory")
         return lab_id
 
+    def node_identity(request: Request, body: dict[str, Any]) -> tuple[str, str]:
+        lab_id = node(request, body)
+        return lab_id, valid_id(body["node_id"])
+
     async def json_body(request: Request) -> dict[str, Any]:
         if request.headers.get("content-type", "").split(";")[0] != "application/json":
             raise HTTPException(415, "JSON required")
@@ -124,6 +128,27 @@ def create_app(directory: Path, *, store: CentralStore | None = None) -> FastAPI
         except OSError:
             raise HTTPException(503, "durable storage unavailable") from None
         return {"schema_version": 1, "received_at": received}
+
+    @app.post("/api/v1/nodes/config")
+    async def node_config(request: Request) -> dict[str, Any]:
+        body = await json_body(request)
+        lab_id, node_id = node_identity(request, body)
+        return {"schema_version": 1, "migration": repository.node_migration(lab_id, node_id)}
+
+    @app.post("/api/v1/nodes/config/ack")
+    async def node_config_ack(request: Request) -> dict[str, Any]:
+        body = await json_body(request)
+        lab_id, node_id = node_identity(request, body)
+        if not isinstance(body.get("migration_id"), str) or not isinstance(body.get("state"), str):
+            raise HTTPException(400, "invalid migration acknowledgment")
+        active_url = body.get("active_url")
+        if active_url is not None and not isinstance(active_url, str):
+            raise HTTPException(400, "invalid active URL")
+        try:
+            state = repository.acknowledge_node_migration(lab_id, node_id, body["migration_id"], body["state"], active_url)
+        except ValueError:
+            raise HTTPException(400, "invalid migration acknowledgment") from None
+        return {"schema_version": 1, "migration_state": state["migration"]["state"] if state["migration"] else None}
 
     @app.get("/api/v1/laboratories")
     def laboratories(request: Request) -> list[dict[str, Any]]:

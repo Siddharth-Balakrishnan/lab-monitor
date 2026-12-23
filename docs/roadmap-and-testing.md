@@ -72,9 +72,11 @@ Add single-administrator dashboard workflows for laboratory create/edit/retireme
 
 Gate: authentication and CSRF on every mutation; safe lowercase lab IDs; no duplicate node/lab identity; secrets hashed at rest and shown once; state survives restart; retirement prevents node authentication but does not change history bytes; dashboard catalog polling surfaces changes. Current implementation addresses this gate; branch tests and review remain to be reported.
 
-## Phase 7B.2 — single-administrator password and session hardening (not started)
+## Phase 7B.2 — single-administrator password and session hardening (implemented on `feature/phase-7b2-admin-settings`; dashboard review pending)
 
 Retain one administrator. Add an established secure password hash, password change and recovery CLI, revocation of browser sessions after credential changes, CSRF coverage, login throttling, and safe migration from the current admin bearer-token credential. No RBAC or multiple administrator accounts.
+
+Implemented: Argon2id password storage, hidden CLI initialization/recovery prompts, atomic migration from `admin_hash` at successful login, dashboard password change with session revocation, login throttling, nonce/CSRF protection, and Settings for the dashboard, ingest, and distribution origins. Ingest domain changes stage per-node authenticated migration with TLS-verified prepare, explicit activation, durable node rollback state, offline retry, and typed rollback. Automated coverage added; real HTTPS proxy/TLS/domain changes and interactive browser review remain gates. See `docs/phase-7b2-admin-auth-settings.md`.
 
 ## Phase 7B.3 — authenticated heartbeat-node enrollment (not started)
 

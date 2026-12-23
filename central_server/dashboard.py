@@ -20,6 +20,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 from central_server.browser_auth import BrowserAuth, BrowserSession
 from central_server.store import CentralStore
 from central_server.durations import format_duration, power_durations
+from central_server.admin_credentials import validate_password
 from shared.events import parse_utc, utc_string
 
 ROOT = Path(__file__).parent / "dashboard_assets"
@@ -61,7 +62,7 @@ def install_dashboard(app, store: CentralStore) -> None:
     config = json.loads((store.directory / "config.json").read_text())
     zone_name = config.get("dashboard_timezone", DEFAULT_DASHBOARD_TIMEZONE)
     zone = ZoneInfo(zone_name)
-    secure = bool(config.get("dashboard_secure_cookies", False))
+    default_secure = bool(config.get("dashboard_secure_cookies", False))
     auth = BrowserAuth(store.authenticate_admin)
     app.state.browser_auth = auth
     templates = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=select_autoescape(["html"]), enable_async=False)
@@ -78,9 +79,28 @@ def install_dashboard(app, store: CentralStore) -> None:
             raise HTTPException(401, "session expired")
         return current
 
+    def secure_cookies() -> bool:
+        domains = store.config.get("network_domains", {})
+        # A configured HTTPS dashboard origin always forces Secure cookies,
+        # even if a stale/local setting attempted to disable them.
+        https_origin = isinstance(domains, dict) and str(domains.get("admin_url", "")).startswith("https://")
+        return https_origin or bool(store.config.get("dashboard_secure_cookies", default_secure))
+
+    async def bounded_form(request: Request) -> dict:
+        content_length = request.headers.get("content-length")
+        if content_length:
+            try:
+                if int(content_length) > 16_384:
+                    raise HTTPException(413, "form too large")
+            except ValueError:
+                raise HTTPException(400, "invalid content length") from None
+        if len(await request.body()) > 16_384:
+            raise HTTPException(413, "form too large")
+        return dict(await request.form())
+
     async def checked_form(request: Request) -> dict:
         current = session(request)
-        form = await request.form()
+        form = await bounded_form(request)
         submitted = str(form.get("csrf", ""))
         if not secrets.compare_digest(submitted, current.csrf):
             raise HTTPException(403, "invalid request token")
@@ -139,12 +159,12 @@ def install_dashboard(app, store: CentralStore) -> None:
             return RedirectResponse("/", status_code=303)
         nonce = secrets.token_urlsafe(24)
         response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=False), headers={"Cache-Control": "no-store"})
-        response.set_cookie("lab_monitor_login", nonce, httponly=True, samesite="strict", secure=secure, max_age=600)
+        response.set_cookie("lab_monitor_login", nonce, httponly=True, samesite="strict", secure=secure_cookies(), max_age=600)
         return response
 
     @router.post("/login")
     async def login_submit(request: Request):
-        form = await request.form()
+        form = await bounded_form(request)
         nonce = form.get("nonce", "")
         if not isinstance(nonce, str) or not secrets.compare_digest(nonce, request.cookies.get("lab_monitor_login", "")) or not nonce:
             raise HTTPException(403, "invalid login form")
@@ -156,7 +176,7 @@ def install_dashboard(app, store: CentralStore) -> None:
             return response
         identifier, _ = result
         response = RedirectResponse("/", status_code=303)
-        response.set_cookie("lab_monitor_session", identifier, httponly=True, samesite="strict", secure=secure, max_age=auth.lifetime)
+        response.set_cookie("lab_monitor_session", identifier, httponly=True, samesite="strict", secure=secure_cookies(), max_age=auth.lifetime)
         response.delete_cookie("lab_monitor_login")
         return response
 
@@ -171,6 +191,80 @@ def install_dashboard(app, store: CentralStore) -> None:
         response = RedirectResponse("/login", status_code=303)
         response.delete_cookie("lab_monitor_session")
         return response
+
+    @router.get("/settings")
+    def settings_page(request: Request):
+        session(request)
+        mode = "Argon2id password" if store.credentials.get("admin_password_hash") else "Legacy token — auto-migrates after successful sign-in"
+        return html(request, "settings.html", settings=store.network_settings(), admin_mode=mode,
+                    error=None, notice="Password updated. Other browser sessions were revoked." if request.query_params.get("password") == "changed" else None)
+
+    @router.post("/settings/password")
+    async def change_password(request: Request):
+        session(request)
+        form = await checked_form(request)
+        current_password = str(form.get("current_password", ""))
+        new_password = str(form.get("new_password", ""))
+        confirm_password = str(form.get("confirm_password", ""))
+        error = None
+        try:
+            validate_password(new_password)
+            if new_password != confirm_password:
+                raise ValueError("new passwords do not match")
+            if not store.change_admin_password(current_password, new_password):
+                raise ValueError("current password is incorrect")
+        except ValueError as exc:
+            error = str(exc)
+        except OSError:
+            error = "Password could not be saved. The previous administrator credential remains active."
+        if error:
+            mode = "Argon2id password" if store.credentials.get("admin_password_hash") else "Legacy token — auto-migrates after successful sign-in"
+            return html(request, "settings.html", settings=store.network_settings(), admin_mode=mode,
+                        error=error, notice=None)
+
+        auth.revoke_all()
+        identifier, _ = auth.issue()
+        response = RedirectResponse("/settings?password=changed", status_code=303)
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.set_cookie("lab_monitor_session", identifier, httponly=True, samesite="strict",
+                            secure=secure_cookies(), max_age=auth.lifetime)
+        return response
+
+    @router.post("/settings/network")
+    async def update_network_settings(request: Request):
+        form = await checked_form(request)
+        domains = {key: str(form.get(key, "")) for key in ("admin_url", "ingest_url", "distribution_url")}
+        secure = str(form.get("secure_cookies", "")) == "true"
+        try:
+            store.update_network_settings(domains, secure_cookies=secure)
+        except (ValueError, OSError) as exc:
+            message = str(exc) if isinstance(exc, ValueError) else "Settings could not be saved; the previous configuration remains active."
+            mode = "Argon2id password" if store.credentials.get("admin_password_hash") else "Legacy token — auto-migrates after successful sign-in"
+            return html(request, "settings.html", settings=store.network_settings(), admin_mode=mode,
+                        error=message, notice=None)
+        return RedirectResponse("/settings?network=saved", status_code=303)
+
+    @router.post("/settings/network/activate")
+    async def activate_network_migration(request: Request):
+        form = await checked_form(request)
+        if form.get("confirm") != "ACTIVATE":
+            raise HTTPException(400, "type ACTIVATE to begin switching prepared nodes")
+        try:
+            store.activate_ingest_migration()
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return RedirectResponse("/settings?migration=committing", status_code=303)
+
+    @router.post("/settings/network/rollback")
+    async def rollback_network_migration(request: Request):
+        form = await checked_form(request)
+        if form.get("confirm") != "ROLLBACK":
+            raise HTTPException(400, "type ROLLBACK to return heartbeat nodes to the previous ingress")
+        try:
+            store.rollback_ingest_migration()
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return RedirectResponse("/settings?migration=rolling-back", status_code=303)
 
     @router.get("/")
     def overview(request: Request):

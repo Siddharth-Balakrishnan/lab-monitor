@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Settings{% endblock %}
+{% block heading %}Settings{% endblock %}
+{% block content %}
+<p class="page-intro">Single administrator account and deployment origins. Infrastructure routing remains an operator-managed task.</p>
+{% if error %}<div class="settings-message settings-error" role="alert">{{ error }}</div>{% endif %}
+{% if notice %}<div class="settings-message settings-success" role="status">{{ notice }}</div>{% endif %}
+{% if request.query_params.get('network') == 'saved' %}<div class="settings-message settings-success" role="status">Settings saved. Ingest endpoint changes are staged for enrolled nodes.</div>{% endif %}
+
+<section class="panel settings-section">
+  <span class="eyebrow">ACCOUNT</span>
+  <h2>Administrator account</h2>
+  <p class="settings-copy">One administrator account · Current credential format: <strong>{{ admin_mode }}</strong></p>
+  <form class="settings-form" method="post" action="/settings/password" autocomplete="off">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Current password<div class="password-control"><input name="current_password" type="password" autocomplete="current-password" required maxlength="1024"><button type="button" class="password-toggle" aria-label="Show current password" aria-pressed="false">Show</button></div></label>
+    <label>New password<div class="password-control"><input name="new_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required><button type="button" class="password-toggle" aria-label="Show new password" aria-pressed="false">Show</button></div></label>
+    <label>Confirm new password<div class="password-control"><input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required><button type="button" class="password-toggle" aria-label="Show password confirmation" aria-pressed="false">Show</button></div></label>
+    <p class="settings-copy">Use at least 12 characters. Changing the password revokes all browser sessions and creates a fresh session here.</p>
+    <button type="submit">Change administrator password</button>
+  </form>
+</section>
+
+<section class="panel settings-section">
+  <span class="eyebrow">NETWORK &amp; DOMAINS</span>
+  <h2>Service origins</h2>
+  <p class="settings-copy">Enter HTTPS service origins. Local HTTP is accepted only for loopback development. Saving an ingest URL change stages it; heartbeat nodes probe the new authenticated endpoint before any switch. This application does not probe arbitrary admin or distribution URLs.</p>
+  <form class="settings-form domain-form" method="post" action="/settings/network">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Administrator dashboard URL<input name="admin_url" type="url" inputmode="url" maxlength="512" value="{{ settings.domains.admin_url }}" placeholder="https://"></label>
+    <label>Central ingest URL<input name="ingest_url" type="url" inputmode="url" maxlength="512" value="{{ settings.domains.ingest_url }}" placeholder="https://"></label>
+    <label>Installer distribution URL<input name="distribution_url" type="url" inputmode="url" maxlength="512" value="{{ settings.domains.distribution_url }}" placeholder="https://"></label>
+    <label class="check-row"><input name="secure_cookies" type="checkbox" value="true" {% if settings.secure_cookies %}checked{% endif %}> Require Secure browser cookies (always enabled for configured HTTPS dashboards; disable only for loopback development)</label>
+    <button type="submit">Save network settings</button>
+  </form>
+  <p class="settings-copy">Changing a stored URL does not configure Nginx, Cloudflare, DNS, certificates, or firewall rules. Distribution URL changes do not rewrite signed release manifests or alter existing bootstrap clients.</p>
+</section>
+
+{% if settings.migration %}
+<section class="panel settings-section migration-panel">
+  <span class="eyebrow">INGEST ENDPOINT MIGRATION</span>
+  <h2>Migration state: {{ settings.migration.state|replace('_',' ')|title }}</h2>
+  <p><span class="mono">{{ settings.migration.old_url or 'Unconfigured / node-local current URL' }}</span> → <span class="mono">{{ settings.migration.target_url }}</span></p>
+  {% set ns = namespace(pending=0, prepared=0, switched=0, rolled_back=0, retired=0) %}
+  {% for row in settings.migration.nodes.values() %}
+    {% if row.state == 'pending' %}{% set ns.pending = ns.pending + 1 %}{% elif row.state == 'prepared' %}{% set ns.prepared = ns.prepared + 1 %}{% elif row.state == 'switched' %}{% set ns.switched = ns.switched + 1 %}{% elif row.state == 'rolled_back' %}{% set ns.rolled_back = ns.rolled_back + 1 %}{% elif row.state == 'retired' %}{% set ns.retired = ns.retired + 1 %}{% endif %}
+  {% endfor %}
+  <p class="migration-counts">Pending {{ ns.pending }} · Prepared {{ ns.prepared }} · Switched {{ ns.switched }} · Rolled back {{ ns.rolled_back }} · Retired {{ ns.retired }}</p>
+  {% if settings.migration.nodes %}<ul class="migration-nodes">{% for lab_id, row in settings.migration.nodes.items() %}<li><span>{{ lab_id }}</span><span class="status">{{ row.state|upper }}</span></li>{% endfor %}</ul>{% else %}<p>No active nodes were enrolled when this URL was saved.</p>{% endif %}
+  {% if settings.migration.state == 'staged' %}<form class="migration-action" method="post" action="/settings/network/activate"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Type ACTIVATE after verifying the new ingress route and certificate<input name="confirm" required pattern="ACTIVATE" maxlength="8" autocomplete="off"></label><button type="submit">Switch prepared nodes</button></form>{% endif %}
+  {% if settings.migration.state in ['staged', 'committing', 'complete'] %}<form class="migration-action" method="post" action="/settings/network/rollback"><input type="hidden" name="csrf" value="{{ csrf }}"><label>Type ROLLBACK to instruct nodes to return to their prior URL<input name="confirm" required pattern="ROLLBACK" maxlength="8" autocomplete="off"></label><button class="quiet" type="submit">Begin rollback</button></form>{% endif %}
+  <p class="settings-copy">Keep both old and new ingress routes available through migration and rollback. Retire the old route manually only after every active node reports switched and operational verification succeeds.</p>
+</section>
+{% endif %}
+{% endblock %}

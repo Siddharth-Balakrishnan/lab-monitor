@@ -15,6 +15,26 @@
   const themeButton = document.getElementById('theme-button');
   try { root.dataset.theme = localStorage.getItem('lab-monitor-theme') === 'dark' ? 'dark' : 'light'; } catch (_) {}
   themeButton?.addEventListener('click', () => { root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark'; try { localStorage.setItem('lab-monitor-theme', root.dataset.theme); } catch (_) {} });
+  document.querySelectorAll('.password-toggle').forEach(button => {
+    button.addEventListener('click', () => {
+      const input = button.closest('.password-control')?.querySelector('input');
+      if (!input) return;
+      const showing = input.type === 'password';
+      input.type = showing ? 'text' : 'password';
+      button.textContent = showing ? 'Hide' : 'Show';
+      button.setAttribute('aria-pressed', String(showing));
+      button.setAttribute('aria-label', `${showing ? 'Hide' : 'Show'} ${input.labels?.[0]?.textContent || 'password'}`);
+    });
+  });
+  document.querySelectorAll('.settings-form,.migration-action').forEach(form => {
+    form.addEventListener('submit', () => {
+      if (form.dataset.submitting === 'true') return;
+      form.dataset.submitting = 'true';
+      form.setAttribute('aria-busy', 'true');
+      const submit = form.querySelector('button[type="submit"]');
+      if (submit) { submit.disabled = true; submit.dataset.originalText = submit.textContent; submit.textContent = 'Saving…'; }
+    });
+  });
   const timestampHints = [...document.querySelectorAll('.timestamp-help')];
   function placeTimestampHint(button) {
     const tooltip = document.getElementById(button.getAttribute('aria-describedby'));

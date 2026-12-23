@@ -7,7 +7,7 @@ The central server accepts laboratory-node traffic only. Computer agents still t
 Use Python 3.12+ and `uv sync --extra linux --extra node --extra central --extra test`. Keep data and token files in private directories. Example with two labs and four simulated computers:
 
 ```sh
-uv run lab-monitor-central --data-dir ./central-data init --admin-token-file ./secrets/central-admin
+uv run lab-monitor-central --data-dir ./central-data init
 uv run lab-monitor-node --data-dir ./node-1 init --lab LAB-01 --admin-token-file ./secrets/node-1-admin
 uv run lab-monitor-node --data-dir ./node-2 init --lab LAB-02 --admin-token-file ./secrets/node-2-admin
 uv run lab-monitor-node --data-dir ./node-1 show
@@ -30,7 +30,7 @@ The central CLI also provides `--version`, `list-labs`, `list-devices`, and `sta
 
 ## Authentication and transport
 
-`central-data/credentials.json` stores SHA-256 hashes of randomly generated admin and per-node tokens; the plaintext token files are mode 0600 and held by the administrator/node. Each node token is bound to a laboratory and stable node UUID. The central API rejects another laboratory ID even if a valid node token is presented. Administrative GET endpoints use the separate central admin token. Bearer secrets never appear in responses, URLs, or application logs.
+New central initialization prompts for one administrator password without echo. It is stored with Argon2id; use `recover-admin` with the service stopped to set a replacement. Older `admin_hash` credentials are migrated on the first successful browser/API administrator login. Existing per-node token hashes and node-scoped bearer authentication remain separate and compatible. The HTTP API still accepts bearer authentication for administrative API clients; the dashboard uses opaque, in-memory browser sessions and never exposes its bearer credential to JavaScript. See [Phase 7B.2 administrator and settings operations](phase-7b2-admin-auth-settings.md).
 
 ### RIT Virtusa COE Lab provisioning
 
@@ -44,9 +44,9 @@ NODE_DATA=/var/lib/lab-monitor/nodes/rit-virtusa
 SECRETS=/root/lab-monitor-secrets/rit-virtusa
 sudo install -d -o root -g root -m 0700 "$SECRETS"
 
-# First-time initialization only. This creates one central administrator token.
-sudo lab-monitor-central --data-dir "$CENTRAL_DATA" init \
-  --admin-token-file "$SECRETS/central-admin.token"
+# First-time initialization only. Enter the one administrator password at
+# hidden prompts. Keep central-data and this operator session protected.
+sudo lab-monitor-central --data-dir "$CENTRAL_DATA" init
 
 # First-time node initialization only. Its administrator credential is node-local.
 sudo lab-monitor-node --data-dir "$NODE_DATA" init --lab rit-virtusa \
@@ -82,7 +82,7 @@ sudo lab-monitor-central --data-dir "$CENTRAL_DATA" rotate-admin-token \
 sudo systemctl start lab-monitor-central.service
 ```
 
-No additional administrator account is created. Existing sessions may need to log in again.
+This compatibility command replaces the administrator password with a random value stored in the specified protected file. Prefer `recover-admin` for a human-chosen password entered through hidden prompts. No additional administrator account is created. Restarting central invalidates browser sessions.
 
 Node-to-central production URLs require HTTPS with certificate verification. The node CLI permits loopback HTTP for local tests; `--allow-local-http` additionally allows the internal Compose service name `central` **only for local Compose testing**. Use a trusted TLS reverse proxy or equivalent for actual deployment. Bind service ports to loopback by default and protect token files and volumes. Do not use multi-worker Uvicorn with one data directory.
 

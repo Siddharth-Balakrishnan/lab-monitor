@@ -14,10 +14,13 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, Callable
+from uuid import uuid4
 
 from agent.storage.files import append_jsonl, atomic_json, read_json, read_jsonl
 from heartbeat_node.store import valid_id
 from shared.events import LAB_ID, parse_utc, utc_now, validate_event
+from central_server.admin_credentials import hash_password, needs_rehash, validate_password, verify_password
+from central_server.network_settings import validate_domains, validate_origin
 
 
 def digest(token: str) -> str:
@@ -34,10 +37,38 @@ class CentralStore:
         credentials = read_json(directory / "credentials.json")
         if not isinstance(config, dict) or config.get("schema_version") != 1 or not isinstance(credentials, dict) or credentials.get("schema_version") != 1 or not isinstance(credentials.get("nodes"), dict):
             raise ValueError("invalid central configuration")
+        legacy_hash = credentials.get("admin_hash")
+        password_hash = credentials.get("admin_password_hash")
+        if ((not isinstance(legacy_hash, str) and not isinstance(password_hash, str))
+                or (legacy_hash is not None and password_hash is not None)
+                or (password_hash is not None and not password_hash.startswith("$argon2id$"))):
+            raise ValueError("invalid administrator credential state; use the recovery CLI")
+        if "network_domains" in config:
+            try:
+                validate_domains(config["network_domains"])
+            except ValueError:
+                raise ValueError("invalid stored network domain settings") from None
+        migration = config.get("ingest_migration")
+        if migration is not None and (not isinstance(migration, dict)
+                or migration.get("state") not in {"staged", "committing", "complete", "rolling_back", "rolled_back"}
+                or not isinstance(migration.get("nodes"), dict)):
+            raise ValueError("invalid stored ingest migration state")
+        if migration is not None:
+            try:
+                validate_origin(migration.get("target_url", ""), allow_empty=False)
+                validate_origin(migration.get("old_url", ""))
+                if any(not LAB_ID.fullmatch(lab_id) or not isinstance(item, dict)
+                       or not isinstance(item.get("node_id"), str)
+                       or item.get("state") not in {"pending", "prepared", "switched", "rolled_back", "retired"}
+                       for lab_id, item in migration["nodes"].items()):
+                    raise ValueError
+            except (ValueError, TypeError):
+                raise ValueError("invalid stored ingest migration details") from None
         self.threshold = config.get("node_unreachable_threshold_seconds", 90)
         if type(self.threshold) is not int or not 1 <= self.threshold <= 3600:
             raise ValueError("invalid node threshold")
         self.credentials = credentials
+        self.config = config
         self.labs: dict[str, dict[str, Any]] = {}
         self.devices: dict[str, dict[str, dict[str, Any]]] = {}
         self.events: dict[str, dict[str, list[dict[str, Any]]]] = {}
@@ -46,6 +77,32 @@ class CentralStore:
         self.snapshot_complete: dict[str, bool] = {}
         self.parts: dict[str, dict[str, Any]] = {}
         self._load()
+        self._reconcile_retired_migration_nodes()
+
+    def _reconcile_retired_migration_nodes(self) -> None:
+        """Make revoked nodes terminal in a migration after restart/recovery."""
+        migration = self.config.get("ingest_migration")
+        if not isinstance(migration, dict) or migration.get("state") in {"complete", "rolled_back"}:
+            return
+        nodes = dict(migration.get("nodes", {}))
+        changed = False
+        for lab_id, entry in self.credentials["nodes"].items():
+            row = nodes.get(lab_id)
+            if isinstance(row, dict) and entry.get("retired_at") and row.get("state") != "retired":
+                nodes[lab_id] = {**row, "state": "retired", "retired_at": entry["retired_at"]}
+                changed = True
+        if not changed:
+            return
+        updated_migration = {**migration, "nodes": nodes}
+        terminal = {"switched", "retired"} if migration.get("state") == "committing" else {"rolled_back", "retired"}
+        if migration.get("state") in {"committing", "rolling_back"} and all(row.get("state") in terminal for row in nodes.values()):
+            if migration["state"] == "committing":
+                updated_migration.update(state="complete", completed_at=self.now())
+            else:
+                updated_migration.update(state="rolled_back", rolled_back_at=self.now())
+        updated = {**self.config, "ingest_migration": updated_migration}
+        atomic_json(self.directory / "config.json", updated)
+        self.config = updated
 
     def _lab_dir(self, lab_id: str) -> Path:
         if not LAB_ID.fullmatch(lab_id):
@@ -203,13 +260,175 @@ class CentralStore:
             self.credentials = credentials
             self.labs[lab_id] = updated
             atomic_json(self._lab_dir(lab_id) / "laboratory.json", updated)
+            self._reconcile_retired_migration_nodes()
             self.node_seen_mono.pop(lab_id, None)
             self.snapshot_complete[lab_id] = False
             return dict(updated)
 
     def authenticate_admin(self, token: str) -> bool:
-        stored = self.credentials.get("admin_hash")
-        return isinstance(stored, str) and hmac.compare_digest(stored, digest(token))
+        if not isinstance(token, str) or not token or len(token) > 1024:
+            return False
+        with self.lock:
+            stored_password = self.credentials.get("admin_password_hash")
+            if isinstance(stored_password, str):
+                if not verify_password(token, stored_password):
+                    return False
+                if needs_rehash(stored_password):
+                    updated = {**self.credentials, "admin_password_hash": hash_password(token)}
+                    try:
+                        atomic_json(self.directory / "credentials.json", updated)
+                    except OSError:
+                        return False
+                    self.credentials = updated
+                return True
+
+            # One-time safe migration: the existing high-entropy bearer token
+            # becomes the initial password hash; the legacy digest is removed
+            # with one atomic credentials-file replacement.
+            legacy = self.credentials.get("admin_hash")
+            if not isinstance(legacy, str) or not hmac.compare_digest(legacy, digest(token)):
+                return False
+            updated = {key: value for key, value in self.credentials.items() if key != "admin_hash"}
+            updated["admin_password_hash"] = hash_password(token)
+            try:
+                atomic_json(self.directory / "credentials.json", updated)
+            except OSError:
+                return False
+            self.credentials = updated
+            return True
+
+    def change_admin_password(self, current: str, replacement: str) -> bool:
+        validate_password(replacement)
+        with self.lock:
+            encoded = self.credentials.get("admin_password_hash")
+            if isinstance(encoded, str):
+                valid = verify_password(current, encoded)
+            else:
+                legacy = self.credentials.get("admin_hash")
+                valid = isinstance(legacy, str) and isinstance(current, str) and hmac.compare_digest(legacy, digest(current))
+            if not valid:
+                return False
+            updated = {key: value for key, value in self.credentials.items() if key != "admin_hash"}
+            updated["admin_password_hash"] = hash_password(replacement)
+            atomic_json(self.directory / "credentials.json", updated)
+            self.credentials = updated
+            return True
+
+    def recover_admin_password(self, replacement: str) -> None:
+        """Replace the one administrator password without changing node auth."""
+        encoded = hash_password(replacement)
+        with self.lock:
+            updated = {key: value for key, value in self.credentials.items() if key != "admin_hash"}
+            updated["admin_password_hash"] = encoded
+            atomic_json(self.directory / "credentials.json", updated)
+            self.credentials = updated
+
+    def update_network_settings(self, domains: dict[str, str], *, secure_cookies: bool) -> dict[str, Any]:
+        domains = validate_domains(domains)
+        if type(secure_cookies) is not bool:
+            raise ValueError("secure cookie setting must be boolean")
+        with self.lock:
+            empty = {"admin_url": "", "ingest_url": "", "distribution_url": ""}
+            previous = validate_domains(self.config.get("network_domains", empty))
+            existing = self.config.get("ingest_migration")
+            if existing and existing.get("state") in {"staged", "committing", "rolling_back"} and domains["ingest_url"] != existing.get("target_url"):
+                raise ValueError("finish or roll back the current ingest migration first")
+            updated = {**self.config, "network_domains": domains, "dashboard_secure_cookies": secure_cookies}
+            if domains["ingest_url"] != previous["ingest_url"]:
+                node_rows = {lab_id: {"node_id": self.labs[lab_id]["node_id"], "state": "pending"}
+                             for lab_id in sorted(self.labs) if not self.labs[lab_id].get("retired_at")}
+                updated["ingest_migration"] = {
+                    "migration_id": str(uuid4()), "old_url": previous["ingest_url"],
+                    "target_url": domains["ingest_url"],
+                    "state": "staged" if node_rows else "complete", "created_at": self.now(),
+                    "nodes": node_rows,
+                }
+            atomic_json(self.directory / "config.json", updated)
+            self.config = updated
+            return self.network_settings()
+
+    def network_settings(self) -> dict[str, Any]:
+        with self.lock:
+            empty = {"admin_url": "", "ingest_url": "", "distribution_url": ""}
+            domains = validate_domains(self.config.get("network_domains", empty))
+            migration = self.config.get("ingest_migration")
+            secure = bool(self.config.get("dashboard_secure_cookies", False)) or domains["admin_url"].startswith("https://")
+            return {"domains": domains, "secure_cookies": secure,
+                    "migration": json.loads(json.dumps(migration)) if migration else None}
+
+    def activate_ingest_migration(self) -> dict[str, Any]:
+        with self.lock:
+            migration = self.config.get("ingest_migration")
+            if not isinstance(migration, dict) or migration.get("state") != "staged":
+                raise ValueError("there is no staged ingest migration")
+            updated_migration = {**migration, "state": "committing", "activated_at": self.now()}
+            updated = {**self.config, "ingest_migration": updated_migration}
+            atomic_json(self.directory / "config.json", updated)
+            self.config = updated
+            return self.network_settings()
+
+    def rollback_ingest_migration(self) -> dict[str, Any]:
+        with self.lock:
+            migration = self.config.get("ingest_migration")
+            if not isinstance(migration, dict) or migration.get("state") not in {"staged", "committing", "complete"}:
+                raise ValueError("there is no rollback-capable ingest migration")
+            updated_migration = {**migration, "state": "rolling_back", "rollback_started_at": self.now()}
+            domains = {**self.config.get("network_domains", {}), "ingest_url": migration.get("old_url", "")}
+            updated = {**self.config, "network_domains": domains, "ingest_migration": updated_migration}
+            atomic_json(self.directory / "config.json", updated)
+            self.config = updated
+            return self.network_settings()
+
+    def node_migration(self, lab_id: str, node_id: str) -> dict[str, Any] | None:
+        with self.lock:
+            migration = self.config.get("ingest_migration")
+            if not isinstance(migration, dict) or migration.get("state") in {"complete", "rolled_back"}:
+                return None
+            node = migration.get("nodes", {}).get(lab_id)
+            if not isinstance(node, dict) or node.get("node_id") != node_id:
+                return None
+            phase, state = migration["state"], node["state"]
+            if phase == "staged":
+                action = "prepare" if state == "pending" else None
+            elif phase == "committing":
+                action = "prepare" if state == "pending" else "switch" if state == "prepared" else None
+            else:
+                action = None if state == "rolled_back" else "rollback"
+            return {"migration_id": migration["migration_id"], "phase": phase,
+                    "action": action, "target_url": migration["target_url"], "state": state}
+
+    def acknowledge_node_migration(self, lab_id: str, node_id: str, migration_id: str,
+                                   state: str, active_url: str | None = None) -> dict[str, Any]:
+        if state not in {"prepared", "switched", "rolled_back"}:
+            raise ValueError("invalid migration acknowledgment")
+        if active_url is not None:
+            active_url = validate_origin(active_url, allow_empty=False)
+        with self.lock:
+            migration = self.config.get("ingest_migration")
+            node = migration.get("nodes", {}).get(lab_id) if isinstance(migration, dict) else None
+            if not migration or migration.get("migration_id") != migration_id or not node or node.get("node_id") != node_id:
+                raise ValueError("migration is not registered for this node")
+            current_state = node.get("state")
+            phase = migration.get("state")
+            if state == "prepared":
+                if phase not in {"staged", "committing"} or current_state not in {"pending", "prepared"}:
+                    raise ValueError("node cannot prepare in the current migration state")
+            elif state == "switched":
+                if phase != "committing" or current_state not in {"prepared", "switched"} or active_url != migration.get("target_url"):
+                    raise ValueError("node switch acknowledgment does not match the staged target")
+            elif phase != "rolling_back" or current_state not in {"pending", "prepared", "switched", "rolled_back"}:
+                raise ValueError("node cannot roll back in the current migration state")
+
+            updated_nodes = {**migration["nodes"], lab_id: {**node, "state": state, "acknowledged_at": self.now()}}
+            updated_migration = {**migration, "nodes": updated_nodes}
+            if phase == "committing" and all(item["state"] in {"switched", "retired"} for item in updated_nodes.values()):
+                updated_migration.update(state="complete", completed_at=self.now())
+            if phase == "rolling_back" and all(item["state"] in {"rolled_back", "retired"} for item in updated_nodes.values()):
+                updated_migration.update(state="rolled_back", rolled_back_at=self.now())
+            updated = {**self.config, "ingest_migration": updated_migration}
+            atomic_json(self.directory / "config.json", updated)
+            self.config = updated
+            return self.network_settings()
 
     def _register_device(self, lab_id: str, device_id: str) -> None:
         valid_id(device_id)
