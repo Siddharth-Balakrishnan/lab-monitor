@@ -19,6 +19,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from central_server.browser_auth import BrowserAuth, BrowserSession
 from central_server.store import CentralStore
+from central_server import __version__
 from central_server.durations import format_duration, power_durations
 from central_server.admin_credentials import validate_password
 from shared.events import parse_utc, utc_string
@@ -108,7 +109,8 @@ def install_dashboard(app, store: CentralStore) -> None:
 
     def html(request: Request, name: str, **values) -> HTMLResponse:
         current = session(request)
-        body = templates.get_template(name).render(request=request, csrf=current.csrf, zone=zone_name, path=request.url.path, catalog_revision=store.catalog_revision(), **values)
+        body = templates.get_template(name).render(request=request, csrf=current.csrf, zone=zone_name,
+                    path=request.url.path, catalog_revision=store.catalog_revision(), asset_version=__version__, **values)
         return HTMLResponse(body, headers={"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'"})
 
     def all_devices(lab: str | None = None) -> list[dict]:
@@ -158,7 +160,7 @@ def install_dashboard(app, store: CentralStore) -> None:
         if auth.get(request.cookies.get("lab_monitor_session")):
             return RedirectResponse("/", status_code=303)
         nonce = secrets.token_urlsafe(24)
-        response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=False), headers={"Cache-Control": "no-store"})
+        response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=False, asset_version=__version__), headers={"Cache-Control": "no-store"})
         response.set_cookie("lab_monitor_login", nonce, httponly=True, samesite="strict", secure=secure_cookies(), max_age=600)
         return response
 
@@ -172,7 +174,7 @@ def install_dashboard(app, store: CentralStore) -> None:
         address = request.client.host if request.client else "unknown"
         result = auth.login(credential, address)
         if result is None:
-            response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=True), status_code=401, headers={"Cache-Control": "no-store"})
+            response = HTMLResponse(templates.get_template("login.html").render(nonce=nonce, error=True, asset_version=__version__), status_code=401, headers={"Cache-Control": "no-store"})
             return response
         identifier, _ = result
         response = RedirectResponse("/", status_code=303)

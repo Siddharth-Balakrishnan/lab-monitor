@@ -36,32 +36,44 @@
     <h2>{{ info_heading("Power event timeline", "Durations are derived from OS startup and shutdown event timestamps, not physical power measurements. Shutdown notification time is not measured physical power-off time; intervals without evidence are unknown.", "tip-power-duration") }}</h2>
     <a href="/events?laboratory_id={{ device.laboratory_id }}&amp;device_id={{ device.device_id }}">Filter all events</a>
   </div>
-  <p class="duration-note">Durations are derived from OS events, not physical power measurements.</p>
-  <dl class="power-totals">
-    <div><dt>Total ON time since onboarding</dt><dd class="duration-on">{{ durations.on_seconds|duration }}</dd></div>
-    <div><dt>Total OFF time since onboarding</dt><dd class="duration-off">{{ durations.off_seconds|duration }}</dd></div>
-    <div><dt>Unknown interval</dt><dd>{{ durations.unknown_seconds|duration }}</dd></div>
-    <div title="{{ device.onboarding_source|replace('_',' ') }}"><dt>Onboarding boundary</dt><dd>{{ durations.onboarded_at|local }}</dd></div>
+  <p class="onboarding-boundary">Onboarding boundary <time>{{ durations.onboarded_at|local }}</time></p>
+  <dl class="power-metrics">
+    <div class="power-metric power-metric-on"><dt>Total ON time</dt><dd>{{ durations.on_seconds|duration }}</dd></div>
+    <div class="power-metric power-metric-off"><dt>Total OFF time</dt><dd>{{ durations.off_seconds|duration }}</dd></div>
+    <div class="power-metric power-metric-unknown"><dt>Unknown time</dt><dd>{{ durations.unknown_seconds|duration }}</dd></div>
   </dl>
-  <div class="duration-bar" role="img" aria-label="Known event-derived time: {{ durations.on_percent|round(1) }} percent ON and {{ durations.off_percent|round(1) }} percent OFF; other intervals are unknown" title="ON {{ durations.on_percent|round(1) }}% · OFF {{ durations.off_percent|round(1) }}% of classified time. Unknown intervals are excluded from the proportion.">
-    <span class="duration-bar-on" style="width: {{ durations.on_percent }}%"></span>
-    <span class="duration-bar-off" style="width: {{ durations.off_percent }}%"></span>
+  {% if durations.known_seconds %}
+  <p class="known-time-label">Known time only <span>{{ durations.on_percent|round(1) }}% ON · {{ durations.off_percent|round(1) }}% OFF</span></p>
+  <div class="known-time-bar" role="img" aria-label="Known time only: {{ durations.on_percent|round(1) }} percent ON and {{ durations.off_percent|round(1) }} percent OFF. Unknown time is separate and excluded.">
+    <span class="known-time-on" style="width: {{ durations.on_percent }}%"></span>
+    <span class="known-time-off" style="width: {{ durations.off_percent }}%"></span>
   </div>
-  <div class="duration-legend"><span class="duration-on">ON</span><span class="duration-off">OFF</span><span>Unknown intervals excluded</span></div>
+  {% else %}<p class="known-time-empty">Known time only · No classifiable ON or OFF intervals yet.</p>{% endif %}
   {% if records %}
   <ol class="timeline">
     {% for event in records %}
-    <li>
-      <span class="timeline-dot"></span>
-      <div>
-        <strong>{{ event.event_type.replace('_',' ').title() }}</strong>
+    <li class="timeline-event timeline-{{ event.event_type }}">
+      <span class="timeline-marker" aria-hidden="true"></span>
+      <div class="timeline-content">
+        <strong>{% if event.event_type == 'unexpected_shutdown' %}Unexpected shutdown{% else %}{{ event.event_type.replace('_',' ').title() }}{% endif %}</strong>
         <time>{{ event.event_timestamp|local }}</time>
-        {% for duration in durations.event_durations.get(event.event_id, []) %}
-        <span class="duration-chip duration-{{ duration.kind }}">{{ duration.kind|upper }} duration{% if duration.ongoing %} ongoing{% endif %}: {{ duration.seconds|duration }}</span>
+        {% if event.event_timestamp < durations.onboarded_at %}<small class="timeline-boundary">Before onboarding · excluded from totals</small>{% endif %}
+        {% if event.event_type == 'unexpected_shutdown' %}<small class="unexpected-note">Discovered at this time. Last known active: {{ event.metadata.last_known_active_at|local }}. Exact shutdown time: unknown.</small>{% endif %}
+        {% for interval in durations.intervals if interval.ongoing and interval.start_event_id == event.event_id %}
+        <span class="timeline-ongoing interval-{{ interval.kind }}">{{ interval.kind|upper }} · {{ interval.seconds|duration }} · ongoing</span>
         {% endfor %}
-        <small>{% if event.event_type == 'unexpected_shutdown' %}Discovered at this time. Last known active: {{ event.metadata.last_known_active_at|local }}. Exact shutdown time: unknown.{% elif event.event_type == 'shutdown' %}Operating system shutdown notification; physical power-off time was not measured.{% else %}System startup timestamp.{% endif %}</small>
       </div>
     </li>
+    {% if not loop.last %}
+      {% set older = records[loop.index] %}
+      {% set pair = event.event_id ~ ':' ~ older.event_id %}
+      {% set interval = durations.timeline_intervals.get(pair) %}
+      {% if interval %}
+      <li class="timeline-interval interval-{{ interval.kind }}"><span class="timeline-rail" aria-hidden="true"></span><span class="interval-label">{{ interval.kind|upper }} · {{ interval.seconds|duration }}{% if interval.ongoing %} · ongoing{% endif %}</span></li>
+      {% elif durations.timeline_gaps.get(pair) %}
+      <li class="timeline-interval interval-unknown"><span class="timeline-rail" aria-hidden="true"></span><span class="interval-label">Unknown · {{ durations.timeline_gaps.get(pair)|duration }}</span></li>
+      {% endif %}
+    {% endif %}
     {% endfor %}
   </ol>
   {% else %}

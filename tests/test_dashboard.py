@@ -305,15 +305,45 @@ def test_computer_details_show_complete_event_derived_durations(dashboard):
     snapshot(store, device_id, status="ONLINE", session="boot-b")
     assert login(client, admin).status_code == 303
     page = client.get(f"/computers/LAB-01/{device_id}").text
-    assert "Total ON time since onboarding" in page and "Total OFF time since onboarding" in page
-    assert "07:00:00" in page  # two completed ON hours plus five ongoing hours
-    assert "02:00:00" in page
-    assert "Unknown interval" in page
+    assert "Total ON time" in page and "Total OFF time" in page
+    assert "07h 00m 00s" in page  # two completed ON hours plus five ongoing hours
+    assert "02h 00m 00s" in page
+    assert "Unknown time" in page
     assert "not physical power measurements" in page
     assert 'aria-label="Information about Power event timeline"' in page
     assert 'id="tip-power-duration" role="tooltip"' in page
-    assert "OFF duration" in page
-    assert "ON duration ongoing" in page
+    assert "OFF · 02h 00m 00s" in page
+    assert "ON · 05h 00m 00s · ongoing" in page
+    assert page.count('class="power-metric ') == 3
+    assert "Known time only" in page
+    timeline = page.split('<ol class="timeline">', 1)[1]
+    assert timeline.index("Startup") < timeline.index("OFF · 02h 00m 00s") < timeline.index("Shutdown")
+
+
+def test_settings_and_login_use_theme_design_and_versioned_assets(dashboard):
+    client, _, admin, _ = dashboard
+    page = client.get("/login").text
+    assert "/assets/dashboard.css?v=0.6.3" in page
+    assert 'class="password-toggle"' in page and "eye-open" in page and "eye-closed" in page
+    assert "Show</button>" not in page
+    assert login(client, admin).status_code == 303
+    settings = client.get("/settings").text
+    assert "settings-grid" in settings
+    assert settings.index("Administrator Account") < settings.index("Network &amp; Domains")
+    assert "/assets/dashboard.css?v=0.6.3" in settings
+    assert "https://admin-lab.cai-server.site" not in settings  # no pilot domain is silently populated
+
+
+def test_refined_settings_and_timeline_styles_are_theme_aware_and_responsive():
+    css = (Path(__file__).resolve().parents[1] / "central_server/dashboard_assets/static/dashboard.css").read_text()
+    js = (Path(__file__).resolve().parents[1] / "central_server/dashboard_assets/static/dashboard.js").read_text()
+    assert ".settings-grid{display:grid;grid-template-columns:repeat(2" in css
+    assert "@media(max-width:1000px){.settings-grid{grid-template-columns:1fr}" in css
+    assert ".password-toggle svg" in css and ".eye-closed" in css
+    assert 'html[data-theme="dark"]{--power-on:' in css
+    assert ".timeline-shutdown .timeline-marker" in css
+    assert ".interval-unknown" in css
+    assert "button.textContent = showing" not in js
 
 
 def test_timestamp_tooltip_styles_support_pointer_keyboard_and_themes():

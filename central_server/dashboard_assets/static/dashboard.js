@@ -21,12 +21,11 @@
       if (!input) return;
       const showing = input.type === 'password';
       input.type = showing ? 'text' : 'password';
-      button.textContent = showing ? 'Hide' : 'Show';
       button.setAttribute('aria-pressed', String(showing));
       button.setAttribute('aria-label', `${showing ? 'Hide' : 'Show'} ${input.labels?.[0]?.textContent || 'password'}`);
     });
   });
-  document.querySelectorAll('.settings-form,.migration-action').forEach(form => {
+  document.querySelectorAll('form').forEach(form => {
     form.addEventListener('submit', () => {
       if (form.dataset.submitting === 'true') return;
       form.dataset.submitting = 'true';

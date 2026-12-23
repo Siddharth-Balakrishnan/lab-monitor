@@ -95,6 +95,25 @@ def test_delayed_offline_batch_is_sorted_and_unexpected_gap_is_unknown():
     assert recovered["unknown_seconds"] == 4 * 3600
 
 
-@pytest.mark.parametrize(("seconds", "expected"), [(0, "00:00:00"), (3661, "01:01:01"), (90061, "1d 01:01:01")])
+@pytest.mark.parametrize(("seconds", "expected"), [
+    (0, "00h 00m 00s"), (3661, "01h 01m 01s"),
+    (32557, "09h 02m 37s"), (90061, "1d 01h 01m 01s"),
+    (8_384_049, "97d 00h 54m 09s"),
+])
 def test_duration_display(seconds, expected):
     assert format_duration(seconds) == expected
+
+
+def test_timeline_intervals_keep_event_pairing_and_unknown_gaps_separate():
+    start = ev("startup", "2026-01-01T20:25:45Z", "boot-b")
+    shutdown = ev("shutdown", "2026-01-01T23:00:08Z", "boot-b")
+    prior_shutdown = ev("shutdown", "2026-01-01T15:12:20Z", "boot-a")
+    result = calculate([start, shutdown, prior_shutdown], onboarded="2026-01-01T00:00:00Z",
+                       now="2026-01-02T00:00:00Z")
+    on = next(item for item in result["intervals"] if item["kind"] == "on")
+    off = next(item for item in result["intervals"] if item["kind"] == "off")
+    assert (on["start_event_id"], on["end_event_id"], on["seconds"]) == (start["event_id"], shutdown["event_id"], 9263)
+    assert (off["start_event_id"], off["end_event_id"], off["seconds"]) == (prior_shutdown["event_id"], start["event_id"], 18805)
+    assert result["timeline_intervals"][f"{shutdown['event_id']}:{start['event_id']}"]["kind"] == "on"
+    assert result["timeline_intervals"][f"{start['event_id']}:{prior_shutdown['event_id']}"]["kind"] == "off"
+    assert result["timeline_gaps"] == {}
