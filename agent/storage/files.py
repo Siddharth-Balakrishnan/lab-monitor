@@ -24,14 +24,14 @@ def _sync_dir(path: Path) -> None:
         os.close(fd)
 
 
-def atomic_json(path: Path, value: Any) -> None:
+def atomic_write(path: Path, payload: bytes, *, mode: int = 0o600) -> None:
     ensure_directory(path.parent)
-    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", delete=False) as stream:
+    with NamedTemporaryFile(mode="wb", dir=path.parent, prefix=f".{path.name}.", delete=False) as stream:
         temp = Path(stream.name)
-        os.chmod(temp, 0o600)
+        os.chmod(temp, mode)
         try:
-            json.dump(value, stream, separators=(",", ":"), sort_keys=True)
-            stream.write("\n")
+            if stream.write(payload) != len(payload):
+                raise OSError("short atomic file write")
             stream.flush()
             os.fsync(stream.fileno())
         except BaseException:
@@ -42,6 +42,11 @@ def atomic_json(path: Path, value: Any) -> None:
         _sync_dir(path.parent)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def atomic_json(path: Path, value: Any) -> None:
+    payload = (json.dumps(value, separators=(",", ":"), sort_keys=True) + "\n").encode("utf-8")
+    atomic_write(path, payload, mode=0o600)
 
 
 def read_json(path: Path, default: Any = None) -> Any:

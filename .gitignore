@@ -60,6 +60,7 @@ logs/
 .env.*
 !.env.example
 infrastructure/.env
+infrastructure/pilot-secrets/
 *.local
 *.tmp
 *.bak

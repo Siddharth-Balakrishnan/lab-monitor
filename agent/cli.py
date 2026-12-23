@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import getpass
 import json
 import os
 import sys
@@ -16,14 +17,15 @@ from agent.platforms.linux.boot import LinuxPowerSession
 from agent.diagnostics import diagnose, service_status
 from agent.platforms.windows.boot import WindowsPowerSession
 from agent.runtime import main as run_service
-from agent.storage.files import atomic_json, read_jsonl
+from agent.storage.files import atomic_json, read_json, read_jsonl
 from agent.storage.files import ensure_directory
 from agent.storage.lock import AgentLock
 from agent.sync.state import SyncState
 
 
 def data_dir() -> Path:
-    return Path(os.environ.get("LAB_MONITOR_DATA_DIR", str(Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "LabMonitor") if os.name == "nt" else "/var/lib/lab-monitor"))
+    default = str(Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "LabMonitor") if os.name == "nt" else "/Library/Application Support/LabMonitor" if sys.platform == "darwin" else "/var/lib/lab-monitor"
+    return Path(os.environ.get("LAB_MONITOR_DATA_DIR", default))
 
 
 def parser() -> argparse.ArgumentParser:
@@ -39,6 +41,12 @@ def parser() -> argparse.ArgumentParser:
     test.add_argument("--json", action="store_true")
     test.add_argument("--output", type=Path)
     commands.add_parser("sync")
+    enroll = commands.add_parser("enroll", help="enroll this computer with its assigned heartbeat node")
+    enroll.add_argument("--lab", required=True)
+    enroll.add_argument("--node-url", help="approved heartbeat URL; omit to discover through central HTTPS")
+    enroll.add_argument("--central-url", help="HTTPS central origin used for lab-scoped endpoint discovery")
+    enroll.add_argument("--display-name")
+    enroll.add_argument("--ca-bundle", type=Path, help="development/internal CA PEM used to verify the heartbeat node")
     service = commands.add_parser("service")
     service.add_argument("action", choices=("status",))
     config = commands.add_parser("config")
@@ -52,6 +60,7 @@ def parser() -> argparse.ArgumentParser:
     init.add_argument("--credential-file", required=True)
     init.add_argument("--name")
     init.add_argument("--device-id")
+    init.add_argument("--ca-bundle", help="PEM CA certificate bundle for the heartbeat node")
     events = commands.add_parser("events")
     event_commands = events.add_subparsers(dest="events_command", required=True)
     event_commands.add_parser("list")
@@ -74,12 +83,43 @@ def _events(directory: Path) -> list[dict[str, object]]:
 def execute(args: argparse.Namespace) -> int:
     directory: Path = args.data_dir
     if args.command == "run":
-        run_service(directory)
+        if sys.platform == "darwin":
+            from agent.platforms.macos.runtime import main as run_macos
+            run_macos(directory)
+        else:
+            run_service(directory)
+        return 0
+    if args.command == "enroll":
+        from agent.enrollment import discover_heartbeat, enroll_device, prepare_device_identity
+        node_url, ca_bundle = args.node_url, args.ca_bundle
+        discovered_ca = None
+        if not node_url:
+            if not args.central_url:
+                raise ValueError("provide --central-url for authenticated heartbeat discovery")
+            node_url, discovered_ca = discover_heartbeat(args.central_url, args.lab)
+            ca_bundle = directory / "enrollment-ca-pending.pem"
+        device_id, _ = prepare_device_identity(directory, laboratory_id=args.lab, node_url=node_url)
+        if discovered_ca:
+            from agent.storage.files import atomic_write
+            atomic_write(ca_bundle, discovered_ca, mode=0o600)
+        print(f"Device UUID: {device_id}")
+        print(f"Heartbeat node: {node_url}")
+        code = getpass.getpass("Single-use laboratory device enrollment code: ")
+        config = enroll_device(directory, laboratory_id=args.lab, node_url=node_url,
+                               code=code, display_name=args.display_name, ca_bundle=ca_bundle)
+        if args.central_url:
+            (directory / "enrollment-ca-pending.pem").unlink(missing_ok=True)
+        print(f"Enrolled device {config.device_id} in {config.laboratory_id}")
+        print("The heartbeat node verified the new device credential. No token was displayed.")
+        state = read_json(directory / "enrollment-state.json", {})
+        if state.get("device_id") == config.device_id:
+            print(f"Central registration: {state.get('central_registration', 'pending')}")
+        print(f"Configuration and credential are stored under {directory}")
         return 0
     if args.command == "config" and args.config_command == "init":
         ensure_directory(directory)
         with AgentLock(directory / "agent.lock"):
-            config = initialize_config(directory, laboratory_id=args.lab, heartbeat_node_url=args.node_url, credential_file=args.credential_file, display_name=args.name, device_id=args.device_id)
+            config = initialize_config(directory, laboratory_id=args.lab, heartbeat_node_url=args.node_url, credential_file=args.credential_file, display_name=args.name, device_id=args.device_id, tls_ca_file=args.ca_bundle)
         print(json.dumps(_redacted(config), indent=2))
         return 0
     if args.command == "config" and args.config_command == "set-name":
@@ -122,7 +162,12 @@ def execute(args: argparse.Namespace) -> int:
     elif args.command == "status":
         events = _events(directory)
         state = SyncState(directory / "sync-state.json")
-        print(json.dumps({"device_id": config.device_id, "laboratory_id": config.laboratory_id, "power_session_id": (WindowsPowerSession(directory).boot_id() if os.name == "nt" else LinuxPowerSession().boot_id()), "events": len(events), "pending_events": len(state.pending(events)), "last_successful_sync_at": state.read()["last_successful_sync_at"]}, indent=2))
+        if os.name == "nt": power_id = WindowsPowerSession(directory).boot_id()
+        elif sys.platform == "darwin":
+            from agent.platforms.macos.boot import MacOSPowerSession
+            power_id = MacOSPowerSession().boot_id()
+        else: power_id = LinuxPowerSession().boot_id()
+        print(json.dumps({"device_id": config.device_id, "laboratory_id": config.laboratory_id, "power_session_id": power_id, "events": len(events), "pending_events": len(state.pending(events)), "last_successful_sync_at": state.read()["last_successful_sync_at"]}, indent=2))
     elif args.command == "events" and args.events_command == "list":
         for event in _events(directory):
             print(json.dumps(event, separators=(",", ":")))

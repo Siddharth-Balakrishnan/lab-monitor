@@ -8,7 +8,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PYTHON=os.environ.get('INSTALLER_SCREENSHOT_PYTHON','/tmp/lab-monitor-offline-venv/bin/python')
 BUNDLE=os.environ.get('INSTALLER_SCREENSHOT_BUNDLE','/tmp/lab-monitor-offline-extract/lab-monitor-0.5.1')
-CASES=[('welcome',100,'dark'),('menu',80,'dark'),('config',100,'light'),('enrollment',100,'dark'),('diagnostics',80,'light'),('progress',120,'dark'),('summary',120,'light'),('welcome',120,'light'),('welcome',80,'dark')]
+CASES=[('welcome',100,'dark'),('menu',80,'dark'),('config',100,'light'),('enrollment',100,'dark'),('node',100,'light'),('combined',120,'dark'),('diagnostics',80,'light'),('progress',120,'dark'),('summary',120,'light'),('welcome',120,'light'),('welcome',80,'dark')]
 for screen,width,theme in CASES:
     title=f'LabMonitor-{screen}-{width}-{theme}'
     env=dict(os.environ,DISPLAY=':99',LAB_MONITOR_FORCE_COLOR='1',LAB_MONITOR_THEME=theme)

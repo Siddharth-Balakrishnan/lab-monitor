@@ -57,7 +57,7 @@ class AgentSession:
         if previous == current:
             atomic_json(self.state_path, state)
             return created
-        if previous and not state["shutdown_event_id"] and not any(event["event_type"] == "unexpected_shutdown" and event["power_session_id"] == previous for event in events):
+        if previous and getattr(self.power, "recover_unfinished_as_unexpected", True) and not state["shutdown_event_id"] and not any(event["event_type"] == "unexpected_shutdown" and event["power_session_id"] == previous for event in events):
             last_active = state["last_known_active_at"] or next(event["event_timestamp"] for event in reversed(events) if event["event_type"] == "startup" and event["power_session_id"] == previous)
             recovery = new_event(device_id=self.config.device_id, laboratory_id=self.config.laboratory_id, system_hostname=self.config.system_hostname, display_name=self.config.display_name, operating_system=getattr(self.power, "operating_system", "linux"), power_session_id=previous, event_type="unexpected_shutdown", event_timestamp=self.clock(), timestamp_source="recovery_observation", metadata={"last_known_active_at": last_active, "exact_shutdown_at": None})
             self._append(recovery)

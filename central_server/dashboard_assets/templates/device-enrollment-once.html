@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}Device enrollment code{% endblock %}
+{% block heading %}Device enrollment code{% endblock %}
+{% block content %}
+<section class="panel management-panel one-time-credential">
+  <p class="eyebrow">{{ lab.laboratory_id }} · device code</p>
+  <h2>Copy this code now</h2>
+  <p>This code is shown once. Store it only in the authorized installer session. It is not a device credential.</p>
+  <pre class="credential-value" tabindex="0">{{ code }}</pre>
+  <dl class="management-facts">
+    <div><dt>Expires</dt><dd>{{ details.expires_at|local }}</dd></div>
+    <div><dt>Maximum successful enrollments</dt><dd>{{ details.max_uses }}</dd></div>
+    <div><dt>Computer scope</dt><dd>{{ details.target_device_id or 'New computers in this laboratory' }}</dd></div>
+    <div><dt>Existing computer re-enrollment</dt><dd>{{ 'Authorized for this computer only' if details.allow_existing else 'Not authorized' }}</dd></div>
+  </dl>
+  <p><a class="button primary" href="/laboratories/{{ lab.laboratory_id }}">Return to laboratory</a></p>
+</section>
+{% endblock %}

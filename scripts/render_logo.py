@@ -10,13 +10,22 @@ image = Image.open(SOURCE).convert('RGB')
 
 def color(rgb, dark, x, y, width, height):
     r, g, b = rgb
-    if min(rgb) > 238:
-        ox=x*image.width/width; oy=y*image.height/height
-        inside=((ox-202)/174)**2 + ((oy-204)/174)**2 < .9
-        return (245, 247, 249) if inside else None
-    if max(rgb) < 65: return (236, 240, 245) if dark else (18, 26, 34)
-    if r > 175 and r > g * 1.35 and g > b * 1.1: return (255, 145, 45)
-    if b > r + 18 and b > g + 10 and g > 55: return (max(10,int(r*.55)), max(45,int(g*.72)), max(105,int(b*.95)))
+    ox=x*image.width/width; oy=y*image.height/height
+    inside=((ox-202)/170)**2 + ((oy-204)/170)**2 < .96
+    # Preserve white circuit traces inside the emblem; remove JPEG white outside.
+    if min(rgb) > 236:
+        return (249, 250, 251) if inside else None
+    # Dark lettering must remain legible on both terminal backgrounds.
+    if max(rgb) < 85:
+        return (239, 244, 248) if dark else (12, 18, 24)
+    # Preserve the supplied emblem's blue and orange instead of recoloring it.
+    if r > 170 and r > g * 1.3 and g > b * 1.1:
+        return rgb
+    if b > r + 15 and b > g + 8 and g > 45:
+        return rgb
+    # JPEG edge noise outside the mark should blend with the terminal.
+    if not inside and min(rgb) > 190:
+        return None
     return rgb
 
 

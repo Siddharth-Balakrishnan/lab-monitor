@@ -1,0 +1,21 @@
+[Unit]
+Description=Lab Monitor laboratory heartbeat node
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lab-monitor-node
+Group=lab-monitor-node
+ExecStart=/opt/lab-monitor-node/current/bin/python -m heartbeat_node.cli --data-dir /var/lib/lab-monitor-node serve --host 0.0.0.0 --port 8201
+Restart=always
+RestartSec=5s
+TimeoutStopSec=15s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/lab-monitor-node
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

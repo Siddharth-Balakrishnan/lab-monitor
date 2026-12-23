@@ -1,1 +1,29 @@
-{% extends "base.html" %}{% block title %}Laboratories{% endblock %}{% block heading %}Laboratories{% endblock %}{% block content %}<p class="page-intro">Independent heartbeat nodes and their registered computers.</p>{% if labs %}<div class="lab-grid">{% for lab in labs %}<article class="panel lab-card"><div class="section-head"><div><span class="eyebrow">{{ lab.laboratory_id }}</span><h2><a href="/laboratories/{{ lab.laboratory_id }}">{{ lab.name }}</a></h2></div><span class="status" data-node="{{ lab.laboratory_id }}" data-status="{{ lab.node_status }}">{{ lab.node_status }}</span></div><p>Last node heartbeat: {{ lab.last_node_heartbeat_at|local }}</p><div class="lab-counts"><span><strong>{{ lab.device_count }}</strong> Computers</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="ONLINE">{{ lab.counts.ONLINE }}</span></strong> Online</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="SHUTDOWN">{{ lab.counts.SHUTDOWN }}</span></strong> Shutdown</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="UNREACHABLE">{{ lab.counts.UNREACHABLE }}</span></strong> Unreachable</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="UNKNOWN">{{ lab.counts.UNKNOWN }}</span></strong> Unknown</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="NEVER SEEN">{{ lab.counts['NEVER SEEN'] }}</span></strong> Never seen</span></div></article>{% endfor %}</div>{% else %}<div class="panel empty">No laboratories have been registered.</div>{% endif %}{% endblock %}
+{% extends "base.html" %}
+{% block title %}Laboratories{% endblock %}
+{% block heading %}Laboratories{% endblock %}
+{% block content %}
+<p class="page-intro">Manage laboratory records and their single heartbeat node. Retirement revokes node access and preserves all device and event history.</p>
+
+<section class="panel management-panel">
+  <h2>Register laboratory</h2>
+  <p class="muted">The expected count is informational; it does not create placeholder computers. Enroll the heartbeat node after creating the laboratory.</p>
+  <form class="management-form" method="post" action="/laboratories/create">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Laboratory ID<input name="laboratory_id" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" maxlength="64" autocomplete="off" placeholder="rit-virtusa"></label>
+    <label>Laboratory name<input name="name" required maxlength="255" placeholder="RIT Virtusa COE Lab"></label>
+    <label>Expected computers<input name="expected_device_count" type="number" min="0" max="10000" value="0" required></label>
+    <details class="advanced-options"><summary>Advanced: manually register an existing heartbeat node</summary><label>Heartbeat node UUID<input name="node_id" maxlength="36" autocomplete="off" placeholder="Leave empty for normal enrollment"></label></details>
+    <button type="submit">Register laboratory</button>
+  </form>
+</section>
+
+{% if labs %}<div class="lab-grid">{% for lab in labs %}
+<article class="panel lab-card">
+  <div class="section-head"><div><span class="eyebrow">{{ lab.laboratory_id }}</span><h2><a href="/laboratories/{{ lab.laboratory_id }}">{{ lab.name }}</a></h2></div><span class="status" data-node="{{ lab.laboratory_id }}" data-status="{{ lab.node_status }}">{{ lab.node_status }}</span></div>
+  <p>Heartbeat node <span class="mono">{{ lab.node_id or 'Not enrolled yet' }}</span></p>
+  <p>Last node heartbeat: <time data-node-heartbeat="{{ lab.laboratory_id }}">{{ lab.last_node_heartbeat_at|local }}</time></p>
+  <p>Computers: {{ lab.device_count }} registered / {{ lab.expected_device_count if lab.expected_device_count is defined and lab.expected_device_count is not none else 'not set' }} expected</p>
+  {% if lab.retired_at %}<p class="retirement-note">Retired {{ lab.retired_at|local }} · history retained</p>{% endif %}
+  <div class="lab-counts"><span><strong>{{ lab.device_count }}</strong> Computers</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="ONLINE">{{ lab.counts.ONLINE }}</span></strong> Online</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="SHUTDOWN">{{ lab.counts.SHUTDOWN }}</span></strong> Shutdown</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="UNREACHABLE">{{ lab.counts.UNREACHABLE }}</span></strong> Unreachable</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="UNKNOWN">{{ lab.counts.UNKNOWN }}</span></strong> Unknown</span><span><strong><span data-lab-count="{{ lab.laboratory_id }}" data-count-status="NEVER SEEN">{{ lab.counts['NEVER SEEN'] }}</span></strong> Never seen</span></div>
+</article>{% endfor %}</div>{% else %}<div class="panel empty">No laboratories have been registered.</div>{% endif %}
+{% endblock %}

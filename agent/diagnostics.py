@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import socket
 import ssl
 import subprocess
@@ -34,10 +35,10 @@ class Check:
 
 
 def service_status() -> bool | None:
-    command = ["sc.exe", "query", "LabMonitorAgent"] if os.name == "nt" else ["systemctl", "is-active", "lab-monitor.service"]
+    command = ["sc.exe", "query", "LabMonitorAgent"] if os.name == "nt" else ["launchctl", "print", "system/edu.rit.labmonitor.agent"] if sys.platform == "darwin" else ["systemctl", "is-active", "lab-monitor.service"]
     try:
         result = subprocess.run(command, capture_output=True, text=True, timeout=3, check=False)
-        return ("RUNNING" in result.stdout) if os.name == "nt" else result.returncode == 0
+        return ("RUNNING" in result.stdout) if os.name == "nt" else (result.returncode == 0 and "state = running" in result.stdout) if sys.platform == "darwin" else result.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -75,6 +76,13 @@ def diagnose(directory: Path, *, config: Config | None = None, client: httpx.Cli
         except (OSError, ValueError):
             add("credential", "FAIL", "Device credential is missing or unreadable", "Provision a restricted credential file")
             token = None
+    if config is not None and config.tls_ca_file:
+        ca_path = Path(config.tls_ca_file)
+        add("tls_ca_bundle", "PASS" if ca_path.is_file() and os.access(ca_path, os.R_OK) else "FAIL", "Configured CA bundle is readable" if ca_path.is_file() and os.access(ca_path, os.R_OK) else "Configured CA bundle is unavailable", "Install the trusted CA PEM file and restrict its permissions")
+    elif config is not None:
+        add("tls_ca_bundle", "PASS", "Using the HTTP client's default trusted CA bundle")
+    else:
+        add("tls_ca_bundle", "SKIPPED", "Configuration unavailable")
     try:
         events = read_jsonl(directory / "events.jsonl")
         pending = SyncState(directory / "sync-state.json").pending(events)
@@ -121,7 +129,8 @@ def diagnose(directory: Path, *, config: Config | None = None, client: httpx.Cli
         try:
             start = time.monotonic()
             with socket.create_connection((host, port), timeout=3) as raw:
-                with ssl.create_default_context().wrap_socket(raw, server_hostname=host):
+                context = ssl.create_default_context(cafile=config.tls_ca_file)
+                with context.wrap_socket(raw, server_hostname=host):
                     pass
             add("tls", "PASS", "TLS certificate verified", latency=int((time.monotonic() - start) * 1000))
         except (OSError, ssl.SSLError):
@@ -132,7 +141,7 @@ def diagnose(directory: Path, *, config: Config | None = None, client: httpx.Cli
     else:
         add("tls", "SKIPPED", "Loopback HTTP test; no TLS")
     owns_client = client is None
-    http = client or httpx.Client(timeout=3)
+    http = client or httpx.Client(timeout=3, verify=config.tls_ca_file if parsed.scheme == "https" and config.tls_ca_file else True)
     try:
         start = time.monotonic()
         response = http.get(config.heartbeat_node_url + "/health", timeout=3)
