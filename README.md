@@ -16,6 +16,7 @@ Phase 7A.1 provides a three-laboratory local Docker topology and one-Ubuntu-comp
 - [Native Ubuntu pilot validation](docs/linux-pilot-validation.md)
 - [Heartbeat node operations and API](docs/node-operations.md)
 - [Central server operations and API](docs/central-operations.md)
+- [RIT Virtusa COE Lab pilot installation procedure](docs/rit-virtusa-deployment.md)
 
 Source development requires Python 3.12+, `psutil`, `httpx`, and Linux `dbus-next` for logind shutdown notifications. The Linux 0.6.1 offline bundle includes a relocatable Python 3.12 runtime installed under `/opt/lab-monitor/runtime/`, so a target does not need a separately installed Python. The node and central server use FastAPI and Uvicorn. Persistent storage uses only JSON and JSONL. Git version control is enabled; no external deployment has been made.
 

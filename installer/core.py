@@ -34,6 +34,7 @@ class Plan:
     device_id: str
     credential_file: Path
     bundle: Path
+    ca_bundle: Path | None = None
     upgrade: bool = False
     system: str = 'Linux'
 
@@ -54,7 +55,7 @@ def compatibility(*, system: str | None = None, machine: str | None = None, pyth
     ]
 
 
-def make_plan(bundle: Path, *, lab: str, url: str, credential: Path, name: str | None = None, directory: Path | None = None, device_id: str | None = None, system: str | None = None) -> Plan:
+def make_plan(bundle: Path, *, lab: str, url: str, credential: Path, name: str | None = None, directory: Path | None = None, device_id: str | None = None, system: str | None = None, ca_bundle: Path | None = None) -> Plan:
     system = system or platform.system()
     directory = directory or paths(system)[0]
     version = __import__('json').loads((bundle / 'release-info.json').read_text())['version']
@@ -69,15 +70,16 @@ def make_plan(bundle: Path, *, lab: str, url: str, credential: Path, name: str |
         device_id = config.device_id
         display_name = config.display_name or hostname
         credential = Path(config.credential_file)
+        ca_bundle = ca_bundle or (Path(config.tls_ca_file) if config.tls_ca_file else None)
     else:
         device_id = device_id or str(uuid4())
         display_name = name or hostname
-    Config.from_dict({'schema_version':1,'device_id':device_id,'laboratory_id':lab,'heartbeat_node_url':url,'credential_file':str(credential),'system_hostname':hostname,'display_name':display_name})
-    return Plan(version, lab, url, display_name, hostname, device_id, credential, bundle, existing, system)
+    Config.from_dict({'schema_version':1,'device_id':device_id,'laboratory_id':lab,'heartbeat_node_url':url,'credential_file':str(credential),'system_hostname':hostname,'display_name':display_name,'tls_ca_file':str(ca_bundle) if ca_bundle else None})
+    return Plan(version, lab, url, display_name, hostname, device_id, credential, bundle, ca_bundle, existing, system)
 
 
 def connection_checks(plan: Plan, *, scratch: Path) -> list[Check]:
-    config = Config.from_dict({'schema_version':1,'device_id':plan.device_id,'laboratory_id':plan.laboratory_id,'heartbeat_node_url':plan.heartbeat_node_url,'credential_file':str(plan.credential_file),'system_hostname':plan.system_hostname,'display_name':plan.display_name})
+    config = Config.from_dict({'schema_version':1,'device_id':plan.device_id,'laboratory_id':plan.laboratory_id,'heartbeat_node_url':plan.heartbeat_node_url,'credential_file':str(plan.credential_file),'system_hostname':plan.system_hostname,'display_name':plan.display_name,'tls_ca_file':str(plan.ca_bundle) if plan.ca_bundle else None})
     return diagnose(scratch, config=config)
 
 
@@ -92,8 +94,10 @@ def install(plan: Plan, *, unattended: bool = False, progress: Callable[[str], N
                LAB_MONITOR_DISPLAY_NAME=plan.display_name, LAB_MONITOR_CREDENTIAL_SOURCE=str(plan.credential_file),
                LAB_MONITOR_DEVICE_ID=plan.device_id,
                LAB_MONITOR_WHEELHOUSE=str(plan.bundle / 'wheelhouse'), LAB_MONITOR_PACKAGE_WHEEL=f'lab-monitor[{"linux" if plan.system == "Linux" else "installer"}]=={plan.version}')
+    if plan.ca_bundle:
+        env['LAB_MONITOR_CA_BUNDLE'] = str(plan.ca_bundle)
     if os.geteuid() != 0:
-        command = ['sudo', '--preserve-env=LAB_MONITOR_LAB_ID,LAB_MONITOR_NODE_URL,LAB_MONITOR_DISPLAY_NAME,LAB_MONITOR_DEVICE_ID,LAB_MONITOR_CREDENTIAL_SOURCE,LAB_MONITOR_WHEELHOUSE,LAB_MONITOR_PACKAGE_WHEEL', *command]
+        command = ['sudo', '--preserve-env=LAB_MONITOR_LAB_ID,LAB_MONITOR_NODE_URL,LAB_MONITOR_DISPLAY_NAME,LAB_MONITOR_DEVICE_ID,LAB_MONITOR_CREDENTIAL_SOURCE,LAB_MONITOR_CA_BUNDLE,LAB_MONITOR_WHEELHOUSE,LAB_MONITOR_PACKAGE_WHEEL', *command]
     progress('Installing application and native service')
     with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         assert process.stdout is not None

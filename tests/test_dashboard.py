@@ -47,10 +47,10 @@ def event(store, *, device=None, name='lab-pc', kind='startup', stamp='2026-12-1
     return item
 
 
-def snapshot(store, device_id, *, status='ONLINE', name='lab-pc'):
-    store.receive_part('LAB-01', {'snapshot_id':str(uuid4()), 'generated_at':utc_now(), 'part_count':1, 'part_index':0,
+def snapshot(store, device_id, *, status='ONLINE', name='lab-pc', session='linux:boot-1'):
+    store.receive_part('LAB-01', {'snapshot_id':str(uuid4()), 'generated_at':store.now(), 'part_count':1, 'part_index':0,
         'devices':[{'device_id':device_id,'laboratory_id':'LAB-01','system_hostname':name,'display_name':None,
-        'operating_system':'linux','status':status,'power_session_id':'linux:boot-1',
+        'operating_system':'linux','status':status,'power_session_id':session,
         'last_heartbeat_received_at':utc_now(), 'last_heartbeat_age_seconds':0}]})
 
 
@@ -281,6 +281,41 @@ def test_timestamp_tooltip_uses_configured_presentation_timezone(dashboard):
     assert "24-hour format · Asia/Kolkata" not in html
 
 
+def test_computer_details_show_complete_event_derived_durations(dashboard):
+    client, store, admin, _ = dashboard
+    device_id = str(uuid4())
+    store.now = lambda: "2026-01-01T10:00:00Z"
+    events = [
+        new_event(device_id=device_id, laboratory_id="LAB-01", system_hostname="duration-pc", display_name=None,
+                  operating_system="linux", power_session_id="boot-a", event_type="startup",
+                  event_timestamp="2026-01-01T01:00:00Z", timestamp_source="os_boot_time"),
+        new_event(device_id=device_id, laboratory_id="LAB-01", system_hostname="duration-pc", display_name=None,
+                  operating_system="linux", power_session_id="boot-a", event_type="shutdown",
+                  event_timestamp="2026-01-01T03:00:00Z", timestamp_source="os_shutdown_notification"),
+        new_event(device_id=device_id, laboratory_id="LAB-01", system_hostname="duration-pc", display_name=None,
+                  operating_system="linux", power_session_id="boot-b", event_type="startup",
+                  event_timestamp="2026-01-01T05:00:00Z", timestamp_source="os_boot_time"),
+    ]
+    store.ingest_events("LAB-01", [events[1], events[2], events[0]])  # delayed/out-of-order arrival
+    metadata = store.devices["LAB-01"][device_id]
+    metadata["onboarded_at"] = "2026-01-01T00:00:00Z"
+    path = store.directory / "laboratories" / "LAB-01" / "devices" / device_id / "device.json"
+    from agent.storage.files import atomic_json
+    atomic_json(path, metadata)
+    snapshot(store, device_id, status="ONLINE", session="boot-b")
+    assert login(client, admin).status_code == 303
+    page = client.get(f"/computers/LAB-01/{device_id}").text
+    assert "Total ON time since onboarding" in page and "Total OFF time since onboarding" in page
+    assert "07:00:00" in page  # two completed ON hours plus five ongoing hours
+    assert "02:00:00" in page
+    assert "Unknown interval" in page
+    assert "not physical power measurements" in page
+    assert 'aria-label="Information about Power event timeline"' in page
+    assert 'id="tip-power-duration" role="tooltip"' in page
+    assert "OFF duration" in page
+    assert "ON duration ongoing" in page
+
+
 def test_timestamp_tooltip_styles_support_pointer_keyboard_and_themes():
     assets = Path(__file__).resolve().parents[1] / "central_server/dashboard_assets/static"
     css = (assets / "dashboard.css").read_text()
@@ -291,3 +326,11 @@ def test_timestamp_tooltip_styles_support_pointer_keyboard_and_themes():
     assert "var(--surface)" in css and "var(--ink)" in css
     assert "button.addEventListener('click'" in javascript
     assert "event.key === 'Escape'" in javascript
+
+
+def test_power_duration_styles_cover_light_dark_and_mobile_layouts():
+    css = (Path(__file__).resolve().parents[1] / "central_server/dashboard_assets/static/dashboard.css").read_text()
+    assert ".duration-bar-on" in css and ".duration-bar-off" in css
+    assert 'html[data-theme="dark"] .duration-bar-on' in css
+    assert 'html[data-theme="dark"] .duration-bar-off' in css
+    assert "@media(max-width:520px)" in css and ".power-totals" in css

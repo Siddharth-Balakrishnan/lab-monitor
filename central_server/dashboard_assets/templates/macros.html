@@ -7,3 +7,7 @@
   <span class="timestamp-tooltip" id="{{ tooltip_id }}" role="tooltip">DD/MM/YYYY HH:mm:ss<br>24-hour format · {{ zone }}</span>
 </span>
 {%- endmacro %}
+
+{% macro info_heading(label, message, tooltip_id) -%}
+<span class="timestamp-heading"><span>{{ label }}</span><button class="timestamp-help" type="button" aria-label="Information about {{ label }}" aria-describedby="{{ tooltip_id }}" aria-expanded="false"><svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" focusable="false"><circle cx="8" cy="8" r="6.25" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6.8 6.1a1.3 1.3 0 1 1 2.2 1c-.7.6-1 1-1 1.8M8 11.2v.1" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.5"/></svg></button><span class="timestamp-tooltip" id="{{ tooltip_id }}" role="tooltip">{{ message }}</span></span>
+{%- endmacro %}

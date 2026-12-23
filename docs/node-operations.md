@@ -14,6 +14,31 @@ uv run --extra node lab-monitor-node --data-dir ./node-data serve --host 127.0.0
 
 `DEVICE_UUID` comes from `lab-monitor config show` on the agent after local initialization. Provisioning refuses duplicates or laboratory reassignment. The generated token files are mode 0600; keep them in administrator-controlled storage, copy each device token to its agent's restricted credential file, and set `credential_file` in that agent's configuration. Restart the node after adding devices so its in-memory registration is refreshed. Never put a token in a shell argument, URL, or log. The admin token is required for `GET /api/v1/devices*`. `init --unreachable-threshold 90` sets the liveness threshold (seconds); restart after changing it.
 
+For planned `rit-virtusa` enrollment, wait until the interactive installer displays its new stable UUID, then provision exactly that UUID on the matching node:
+
+```sh
+DEVICE_UUID='<UUID displayed by installer>'
+sudo systemctl stop lab-monitor-node-rit-virtusa.service
+sudo lab-monitor-node --data-dir /var/lib/lab-monitor/nodes/rit-virtusa \
+  add-device --device-id "$DEVICE_UUID" \
+  --token-file "/root/lab-monitor-secrets/rit-virtusa/device-$DEVICE_UUID.token"
+sudo systemctl start lab-monitor-node-rit-virtusa.service
+```
+
+Securely transfer that token file to the computer and select it in the installer. Never display its contents.
+
+To retire an enrolled development computer, stop/uninstall its agent first so it cannot continue retrying. Stop the laboratory node, revoke only the device credential, and start the node again:
+
+```sh
+DEVICE_UUID='<enrolled UUID>'
+sudo systemctl stop lab-monitor-node-rit-virtusa.service
+sudo lab-monitor-node --data-dir /var/lib/lab-monitor/nodes/rit-virtusa \
+  retire-device --device-id "$DEVICE_UUID"
+sudo systemctl start lab-monitor-node-rit-virtusa.service
+```
+
+`retire-device` removes the device's authentication hash and records a retirement timestamp in its metadata. It does not delete the device directory or any node JSONL history; central history remains unchanged. Once the new snapshot is accepted, the central device becomes `UNKNOWN` because it is no longer present in snapshots; no `RETIRED` availability state is introduced. The retired token file should be removed from administrator staging after revocation. The computer's own historical files remain untouched.
+
 For local HTTP development use `http://127.0.0.1:8000` as the agent node URL. The agent accepts HTTP only for loopback addresses. Production agents require HTTPS with certificate verification. Terminate TLS at a trusted reverse proxy or provide HTTPS at the service boundary; use a hostname that resolves to the proxy, set access controls, and forward bearer headers without logging them. Do not expose plain HTTP beyond a trusted loopback/local test.
 
 ## Docker Compose preparation

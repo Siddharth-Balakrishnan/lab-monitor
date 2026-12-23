@@ -83,6 +83,13 @@ class CentralStore:
                     if not metadata.get("last_event_timestamp") or parse_utc(latest["event_timestamp"]) > parse_utc(metadata["last_event_timestamp"]):
                         metadata.update(system_hostname=latest["system_hostname"], display_name=latest.get("display_name"), operating_system=latest["operating_system"], last_event_timestamp=latest["event_timestamp"])
                         atomic_json(device_dir / "device.json", metadata)
+                # Pre-duration repositories had no onboarding marker. Use the
+                # earliest durable event as their known-history boundary; an
+                # empty legacy registration starts at its first recovered view.
+                if not metadata.get("onboarded_at"):
+                    metadata["onboarded_at"] = min(records, key=lambda item: (parse_utc(item["event_timestamp"]), item["event_id"]))["event_timestamp"] if records else self.now()
+                    metadata["onboarding_source"] = "legacy_first_event" if records else "legacy_first_observation"
+                    atomic_json(device_dir / "device.json", metadata)
                 self.devices[lab_id][device_id] = metadata
                 self.events[lab_id][device_id] = records
                 self.fingerprints[lab_id][device_id] = {event["event_id"]: json.dumps(event, sort_keys=True) for event in records}
@@ -100,7 +107,7 @@ class CentralStore:
         if any(device_id in devices for other, devices in self.devices.items() if other != lab_id):
             raise ValueError("device ID already belongs to another laboratory")
         if device_id not in self.devices[lab_id]:
-            metadata = {"schema_version": 1, "laboratory_id": lab_id, "device_id": device_id, "system_hostname": None, "display_name": None, "operating_system": None, "last_known_status": "NEVER SEEN", "last_snapshot_generated_at": None, "last_heartbeat_received_at": None}
+            metadata = {"schema_version": 1, "laboratory_id": lab_id, "device_id": device_id, "system_hostname": None, "display_name": None, "operating_system": None, "last_known_status": "NEVER SEEN", "last_snapshot_generated_at": None, "last_heartbeat_received_at": None, "onboarded_at": self.now(), "onboarding_source": "central_first_observation"}
             atomic_json(self._device_dir(lab_id, device_id) / "device.json", metadata)
             self.devices[lab_id][device_id] = metadata
             self.events[lab_id][device_id] = []

@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -14,6 +15,21 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from installer.release import sha256, sign
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def pip_download_command() -> list[str]:
+    """Choose a build-side pip even when the project venv omits pip."""
+    candidates = [[sys.executable, '-m', 'pip']]
+    if Path('/usr/bin/python3').is_file():
+        candidates.append(['/usr/bin/python3', '-m', 'pip'])
+    pip3 = shutil.which('pip3')
+    if pip3:
+        candidates.append([pip3])
+    for command in candidates:
+        probe = subprocess.run([*command, '--version'], capture_output=True, text=True)
+        if probe.returncode == 0:
+            return command
+    raise RuntimeError('A build-side pip is required to download release wheels')
 
 
 def runtime_root(python: Path) -> Path:
@@ -52,7 +68,7 @@ def build(version: str, base_url: str, key: Path, output: Path, python_runtime: 
     wheelhouse = bundle / 'wheelhouse'
     wheelhouse.mkdir(parents=True)
     shutil.copy2(wheel, wheelhouse / wheel.name)
-    subprocess.run(['python3', '-m', 'pip', 'download', '--dest', str(wheelhouse), '--only-binary=:all:', '--python-version', '3.12', '--implementation', 'cp', '--abi', 'cp312', '--platform', 'manylinux2014_x86_64', str(wheel) + '[linux,installer]'], cwd=ROOT, check=True)
+    subprocess.run([*pip_download_command(), 'download', '--dest', str(wheelhouse), '--only-binary=:all:', '--python-version', '3.12', '--implementation', 'cp', '--abi', 'cp312', '--platform', 'manylinux2014_x86_64', str(wheel) + '[linux,installer]'], cwd=ROOT, check=True)
     shutil.copy2(ROOT / 'installers/linux/install.sh', bundle / 'system-install.sh')
     shutil.copy2(ROOT / 'installers/linux/uninstall.sh', bundle / 'system-uninstall.sh')
     shutil.copy2(ROOT / 'installers/linux/lab-monitor.service', bundle / 'lab-monitor.service')

@@ -19,7 +19,7 @@ from agent.storage.lock import AgentLock
 from heartbeat_node.api import create_app
 from heartbeat_node.store import token_hash, valid_id
 from heartbeat_node.forwarding import ForwardingState
-from shared.events import LAB_ID
+from shared.events import LAB_ID, utc_now
 from agent.core.logging import JsonFormatter
 
 
@@ -78,6 +78,22 @@ def add_device(directory: Path, device_id: str, token_file: Path) -> None:
     atomic_json(credential_path, credentials)
 
 
+def retire_device(directory: Path, device_id: str) -> None:
+    """Revoke node authentication while preserving device files and events."""
+    device_id = valid_id(device_id)
+    credential_path = directory / "credentials.json"
+    credentials = read_json(credential_path)
+    if not isinstance(credentials, dict) or device_id not in credentials.get("devices", {}):
+        raise ValueError("device is not enrolled")
+    del credentials["devices"][device_id]
+    atomic_json(credential_path, credentials)
+    device_path = directory / "devices" / device_id / "device.json"
+    metadata = read_json(device_path, {})
+    if isinstance(metadata, dict) and metadata.get("device_id") == device_id:
+        metadata["retired_at"] = utc_now()
+        atomic_json(device_path, metadata)
+
+
 def configure_central(directory: Path, url: str, credential_file: Path, *, allow_local_http: bool = False) -> None:
     parsed = urlparse(url)
     if parsed.scheme != "https" and not (parsed.scheme == "http" and (parsed.hostname in {"localhost", "127.0.0.1", "::1"} or allow_local_http and parsed.hostname == "central")):
@@ -108,6 +124,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     add = commands.add_parser("add-device")
     add.add_argument("--device-id", required=True)
     add.add_argument("--token-file", type=Path, required=True)
+    retire = commands.add_parser("retire-device")
+    retire.add_argument("--device-id", required=True)
     central = commands.add_parser("configure-central")
     central.add_argument("--url", required=True)
     central.add_argument("--credential-file", type=Path, required=True)
@@ -125,6 +143,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "add-device":
             with AgentLock(args.data_dir / "node.lock"):
                 add_device(args.data_dir, args.device_id, args.token_file)
+        elif args.command == "retire-device":
+            with AgentLock(args.data_dir / "node.lock"):
+                retire_device(args.data_dir, args.device_id)
         elif args.command == "configure-central":
             with AgentLock(args.data_dir / "node.lock"):
                 configure_central(args.data_dir, args.url, args.credential_file, allow_local_http=args.allow_local_http)

@@ -42,6 +42,22 @@ def test_compatibility_and_identity_before_enrollment(tmp_path: Path):
     with pytest.raises(ValueError): make_plan(bundle,lab='LAB-02',url='https://node.example.invalid',credential=credential,directory=tmp_path/'data')
 
 
+def test_linux_installer_plan_preserves_and_forwards_explicit_ca_bundle(tmp_path: Path):
+    bundle=tmp_path/'bundle'; bundle.mkdir(); (bundle/'release-info.json').write_text('{"version":"0.6.2"}')
+    credential=tmp_path/'credential'; credential.write_text('test-only-token')
+    ca=tmp_path/'college-root.pem'; ca.write_text('test-only-public-ca')
+    data=tmp_path/'data'
+    plan=make_plan(bundle,lab='rit-virtusa',url='https://172.0.2.1:8203',credential=credential,directory=data,ca_bundle=ca,system='Linux')
+    assert plan.ca_bundle == ca
+    script=(ROOT/'installers/linux/install.sh').read_text()
+    assert 'LAB_MONITOR_CA_BUNDLE' in script
+    assert 'INIT_ARGS+=(--ca-bundle /var/lib/lab-monitor/node-ca.pem)' in script
+    config=initialize_config(data,laboratory_id='rit-virtusa',heartbeat_node_url=plan.heartbeat_node_url,
+                             credential_file=str(credential),tls_ca_file=str(ca))
+    upgraded=make_plan(bundle,lab='rit-virtusa',url=plan.heartbeat_node_url,credential=credential,directory=data,system='Linux')
+    assert upgraded.device_id == config.device_id and upgraded.ca_bundle == ca
+
+
 def test_logo_and_plain_fallback(tmp_path: Path, monkeypatch):
     monkeypatch.delenv("NO_COLOR", raising=False)
     bundle=tmp_path/'bundle'; branding=bundle/'branding'; branding.mkdir(parents=True)

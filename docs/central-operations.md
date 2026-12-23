@@ -32,6 +32,58 @@ The central CLI also provides `--version`, `list-labs`, `list-devices`, and `sta
 
 `central-data/credentials.json` stores SHA-256 hashes of randomly generated admin and per-node tokens; the plaintext token files are mode 0600 and held by the administrator/node. Each node token is bound to a laboratory and stable node UUID. The central API rejects another laboratory ID even if a valid node token is presented. Administrative GET endpoints use the separate central admin token. Bearer secrets never appear in responses, URLs, or application logs.
 
+### RIT Virtusa COE Lab provisioning
+
+Planned laboratory: **RIT Virtusa COE Lab**, ID **`rit-virtusa`**, 11 Ubuntu PCs, CAI server infrastructure. Lowercase IDs are accepted by the shared validator and used verbatim as filesystem directory names after full validation. No lab is created by this documentation.
+
+Use service-owned data directories and an administrator-only secret directory. Stop the process that owns each data directory before running its CLI, because the server holds an exclusive lock:
+
+```sh
+CENTRAL_DATA=/var/lib/lab-monitor-central
+NODE_DATA=/var/lib/lab-monitor/nodes/rit-virtusa
+SECRETS=/root/lab-monitor-secrets/rit-virtusa
+sudo install -d -o root -g root -m 0700 "$SECRETS"
+
+# First-time initialization only. This creates one central administrator token.
+sudo lab-monitor-central --data-dir "$CENTRAL_DATA" init \
+  --admin-token-file "$SECRETS/central-admin.token"
+
+# First-time node initialization only. Its administrator credential is node-local.
+sudo lab-monitor-node --data-dir "$NODE_DATA" init --lab rit-virtusa \
+  --admin-token-file "$SECRETS/node-admin.token"
+NODE_ID=$(sudo lab-monitor-node --data-dir "$NODE_DATA" show |
+  python3 -c 'import json,sys; print(json.load(sys.stdin)["node_id"])')
+
+# Stop central before changing its credential/laboratory files.
+sudo systemctl stop lab-monitor-central.service
+sudo lab-monitor-central --data-dir "$CENTRAL_DATA" add-lab \
+  --lab rit-virtusa --name 'RIT Virtusa COE Lab' --node-id "$NODE_ID" \
+  --token-file "$SECRETS/rit-virtusa-central.token"
+# Copy this per-node central credential to a restricted file in NODE_DATA,
+# then configure the node while it is stopped.
+sudo install -o root -g lab-monitor-node -m 0640 \
+  "$SECRETS/rit-virtusa-central.token" "$NODE_DATA/central-credential"
+sudo systemctl stop lab-monitor-node-rit-virtusa.service
+sudo lab-monitor-node --data-dir "$NODE_DATA" configure-central \
+  --url https://<central-internal-host> \
+  --credential-file "$NODE_DATA/central-credential"
+sudo systemctl start lab-monitor-central.service
+sudo systemctl start lab-monitor-node-rit-virtusa.service
+```
+
+The unit names and central URL above are deployment examples; use the names configured on the CAI server. Keep the central administrator token only in the central admin workflow. The node receives only its own node-to-central credential; every computer receives a separate device token.
+
+To rotate the single administrator token, choose a new protected output path (the CLI refuses to overwrite it), stop central, rotate, restart, verify the new token, then remove the old plaintext token copy:
+
+```sh
+sudo systemctl stop lab-monitor-central.service
+sudo lab-monitor-central --data-dir "$CENTRAL_DATA" rotate-admin-token \
+  --token-file "$SECRETS/central-admin-rotated-2026-12.token"
+sudo systemctl start lab-monitor-central.service
+```
+
+No additional administrator account is created. Existing sessions may need to log in again.
+
 Node-to-central production URLs require HTTPS with certificate verification. The node CLI permits loopback HTTP for local tests; `--allow-local-http` additionally allows the internal Compose service name `central` **only for local Compose testing**. Use a trusted TLS reverse proxy or equivalent for actual deployment. Bind service ports to loopback by default and protect token files and volumes. Do not use multi-worker Uvicorn with one data directory.
 
 ## Central API
@@ -66,6 +118,8 @@ Historical query parameters: `laboratory_id`, `device_id`, `name` (hostname or d
 `central-data/config.json` sets node expiry (90 seconds by default). `credentials.json` stores token hashes. Each laboratory has `laboratories/LAB-01/laboratory.json` and `devices/<device-uuid>/device.json` plus `events/YYYY-MM.jsonl`. Month selection uses the **original event timestamp**, never receipt time. `logs/central.log` contains structured diagnostics. JSONL files are append-only; atomic JSON state is derived metadata. On startup, the server rebuilds event dedup indexes and archives incomplete trailing fragments without discarding prior complete records.
 
 Node liveness is measured from server-side receipt with a monotonic clock. When a node expires, all its devices become `UNKNOWN`; their separate `last_known_status` remains visible. After a central restart, stored timestamps do not restore live availability. A new complete, fresh node snapshot is required. `ONLINE` also expires based on the device's age at snapshot generation plus elapsed time since generation. Historical event batches never change live status. Missing heartbeats never create shutdown events.
+
+Each central device metadata file persists `onboarded_at`. Newly seen devices use the central server's first observation time (first accepted event or completed snapshot) as this boundary. Existing repositories without the field are upgraded atomically using the earliest stored event as the known-history boundary; a never-seen legacy registration uses its first recovered central observation. The details-page ON/OFF totals are calculated from the complete stored event list, clamped to this boundary. ON intervals require a session startup paired to that session's normal shutdown, an unexpected-shutdown event's last-known-active checkpoint, or a current ONLINE snapshot for the same ongoing session. OFF intervals require a normal OS shutdown notification followed by a later startup. All other time is shown as unknown. Overlap and duplicate event IDs cannot increase totals. Times are derived from OS notifications/boot timestamps and do not measure physical power state; no daily uptime is computed.
 
 ## Docker Compose and CAI server preparation
 

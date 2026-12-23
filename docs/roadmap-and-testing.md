@@ -78,6 +78,10 @@ Prepare and review Nginx/TLS configuration for `lab.cai-server.site` and `admin-
 
 After the native and release gates pass, install on an approved disposable or pilot lab cohort. Verify enrollment, dashboards, historical export, offline resilience, upgrades, backup/restore, and removal while retaining logs. Expand in stages only after reviewing pilot evidence and obtaining approval.
 
+## Pre-rollout dashboard and RIT Virtusa pilot preparation
+
+Before laboratory rollout, the central computer details view shows centrally calculated ON, OFF, and unknown durations since persisted onboarding, event-to-event duration badges, and an ON/OFF proportion of classified time. These values are derived from the complete stored power-event history, clamped to onboarding, and leave missing/ambiguous intervals unknown. They are not physical power measurements or daily uptime. The planned `RIT Virtusa COE Lab` identifier is `rit-virtusa`, with 11 Ubuntu PCs on CAI server infrastructure. See `docs/rit-virtusa-deployment.md`; no lab registration or agent installation is performed by that document.
+
 ## Test layers and evidence
 
 1. **Pure unit tests:** deterministic clocks, fake boot IDs, fault-injected filesystem and network interfaces; fast and platform-neutral.

@@ -55,6 +55,7 @@ def summary(out: Console, plan: Plan) -> None:
     data, app = paths(plan.system)
     lines = [f'Computer: {plan.display_name} ({plan.system_hostname})', f'Laboratory: {plan.laboratory_id}',
              f'Node: {plan.heartbeat_node_url}', f'Device UUID: {plan.device_id}', f'Version: {plan.version}',
+             f'Trusted node CA: {plan.ca_bundle or "System trust store"}',
              f'Application: {app}', f'Persistent data: {data}',
              'Action: upgrade' if plan.upgrade else 'Action: new installation']
     out.print(Panel('\n'.join(lines), title='Installation summary', border_style='#2479a8'))

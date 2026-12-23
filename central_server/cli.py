@@ -69,6 +69,17 @@ def add_lab(directory: Path, lab_id: str, name: str, node_id: str, token_file: P
     atomic_json(credentials_path, credentials)
 
 
+def rotate_admin_token(directory: Path, token_file: Path) -> None:
+    """Replace the single administrator token without adding an account."""
+    credentials_path = directory / "credentials.json"
+    credentials = read_json(credentials_path)
+    if not isinstance(credentials, dict) or not isinstance(credentials.get("admin_hash"), str):
+        raise ValueError("central not initialized")
+    token = _new_token(token_file)
+    credentials["admin_hash"] = digest(token)
+    atomic_json(credentials_path, credentials)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lab-monitor-central")
     parser.add_argument("--data-dir", type=Path, default=Path(os.environ.get("LAB_MONITOR_CENTRAL_DATA_DIR", "./central-data")))
@@ -82,6 +93,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     add.add_argument("--name", required=True)
     add.add_argument("--node-id", required=True)
     add.add_argument("--token-file", type=Path, required=True)
+    rotate = commands.add_parser("rotate-admin-token")
+    rotate.add_argument("--token-file", type=Path, required=True)
     commands.add_parser("list-labs")
     commands.add_parser("list-devices")
     commands.add_parser("status")
@@ -97,6 +110,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         elif args.command == "add-lab":
             with AgentLock(args.data_dir / "central.lock"):
                 add_lab(args.data_dir, args.lab, args.name, args.node_id, args.token_file)
+        elif args.command == "rotate-admin-token":
+            with AgentLock(args.data_dir / "central.lock"):
+                rotate_admin_token(args.data_dir, args.token_file)
         elif args.command == "serve":
             with AgentLock(args.data_dir / "central.lock"):
                 handler = RotatingFileHandler(args.data_dir / "logs" / "central.log", maxBytes=2_000_000, backupCount=3)

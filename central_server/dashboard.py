@@ -19,6 +19,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from central_server.browser_auth import BrowserAuth, BrowserSession
 from central_server.store import CentralStore
+from central_server.durations import format_duration, power_durations
 from shared.events import parse_utc, utc_string
 
 ROOT = Path(__file__).parent / "dashboard_assets"
@@ -69,6 +70,7 @@ def install_dashboard(app, store: CentralStore) -> None:
 
     templates.filters["local"] = lambda value: format_local_timestamp(value, zone_name)
     templates.filters["date_input"] = format_filter_date
+    templates.filters["duration"] = format_duration
 
     def session(request: Request) -> BrowserSession:
         current = auth.get(request.cookies.get("lab_monitor_session"))
@@ -219,7 +221,8 @@ def install_dashboard(app, store: CentralStore) -> None:
             raise HTTPException(404)
         device = decorate([store.device(lab_id, device_id)])[0]
         records = store.query_events(lab_id=lab_id, device_id=device_id)
-        return html(request, "computer.html", device=device, records=records[::-1], lab=store.lab(lab_id))
+        duration_data = power_durations(records, onboarded_at=device["onboarded_at"], now=store.now(), current_status=device["status"], current_session_id=device.get("power_session_id"))
+        return html(request, "computer.html", device=device, records=records[::-1], lab=store.lab(lab_id), durations=duration_data)
 
     @router.get("/events")
     def events(request: Request):

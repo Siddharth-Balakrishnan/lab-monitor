@@ -17,6 +17,7 @@ NODE_URL=${LAB_MONITOR_NODE_URL:-}
 DISPLAY_NAME=${LAB_MONITOR_DISPLAY_NAME:-}
 CREDENTIAL_SOURCE=${LAB_MONITOR_CREDENTIAL_SOURCE:-}
 DEVICE_ID=${LAB_MONITOR_DEVICE_ID:-}
+CA_BUNDLE=${LAB_MONITOR_CA_BUNDLE:-}
 
 if [[ -z $LAB_ID || -z $NODE_URL || -z $CREDENTIAL_SOURCE ]]; then
   echo "Set LAB_MONITOR_LAB_ID, LAB_MONITOR_NODE_URL, and LAB_MONITOR_CREDENTIAL_SOURCE" >&2
@@ -75,6 +76,13 @@ runuser -u lab-monitor -- /opt/lab-monitor/venv/bin/python3.12 -c 'import agent,
 runuser -u lab-monitor -- /opt/lab-monitor/venv/bin/lab-monitor --version
 
 INIT_ARGS=(--data-dir /var/lib/lab-monitor config init --lab "$LAB_ID" --node-url "$NODE_URL" --credential-file /var/lib/lab-monitor/credential)
+if [[ -n $CA_BUNDLE ]]; then
+  [[ -f $CA_BUNDLE && -r $CA_BUNDLE ]] || { echo "Configured CA bundle is not readable" >&2; exit 2; }
+  if [[ $CA_BUNDLE != /var/lib/lab-monitor/node-ca.pem ]]; then
+    install -m 0644 -o lab-monitor -g lab-monitor "$CA_BUNDLE" /var/lib/lab-monitor/node-ca.pem
+  fi
+  INIT_ARGS+=(--ca-bundle /var/lib/lab-monitor/node-ca.pem)
+fi
 if [[ -n $DISPLAY_NAME ]]; then INIT_ARGS+=(--name "$DISPLAY_NAME"); fi
 if [[ -n $DEVICE_ID ]]; then INIT_ARGS+=(--device-id "$DEVICE_ID"); fi
 echo "STEP:Saving machine configuration"
