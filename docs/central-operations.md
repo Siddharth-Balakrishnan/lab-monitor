@@ -10,9 +10,9 @@ On a protected future central host, initialize its node CA once after approved k
 lab-monitor-central --data-dir /var/lib/lab-monitor-central init-node-ca --common-name 'Lab Monitor Node CA'
 ```
 
-This command refuses overwrite, prints only the public certificate path, and stores the private CA key plus enrollment derivation seed under `<data-dir>/pki/` with restrictive permissions. Do not run this against the live local pilot or use generated keys as production credentials. The public CA endpoint is `GET /api/v1/pki/ca.pem`; the signed public CRL is `GET /api/v1/pki/crl.pem`. Central currently uses a single process, atomic JSON files and a directory lock. It does not have distributed rate limiting or automatic agent-side CRL enforcement.
+This command refuses overwrite, prints only the public certificate path, and stores the private CA key plus enrollment derivation seed under `<data-dir>/pki/` with restrictive permissions. Do not run this against the local pilot or use generated keys as production credentials without an approved deployment and custody plan. The public CA endpoint is `GET /api/v1/pki/ca.pem`; the signed public CRL is `GET /api/v1/pki/crl.pem`. Central uses one process, atomic JSON state files and a directory lock; rate limiting is process-local. Newly enrolled agents validate and enforce signed CRL freshness, while legacy agent configurations without CRL configuration retain CA-only compatibility. Offline revocation cannot be immediate. See `heartbeat-node-enrollment.md` and the Phase 7B.5 deployment runbook for current trust and renewal behavior.
 
-The central server accepts laboratory-node traffic only. Computer agents still talk to their assigned laboratory node. No dashboard frontend or external deployment exists in Phase 3.
+Architecture invariant: the central server receives records/status from laboratory nodes; computer agents communicate only with their assigned node. The dashboard is served by the same central FastAPI process. No external deployment has been performed.
 
 ## Native local setup
 
