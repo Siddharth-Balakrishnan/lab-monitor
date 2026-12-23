@@ -156,6 +156,9 @@ class DeviceEnrollment:
                 raise ValueError("request ID is already bound to another enrollment code")
             if self.store.labs.get(lab_id, {}).get("retired_at"):
                 raise ValueError("laboratory is retired")
+            migration = self.store.config.get("ingest_migration")
+            if isinstance(migration, dict) and migration.get("state") in {"staged", "committing", "rolling_back"}:
+                raise ValueError("finish or roll back the active domain migration before device enrollment")
             if row.get("target_device_id") and row["target_device_id"] != device_id:
                 raise ValueError("device enrollment code is restricted to another computer")
             enrollment = row.get("enrollments", {}).get(request_id)

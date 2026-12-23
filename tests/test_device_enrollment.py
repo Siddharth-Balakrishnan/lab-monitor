@@ -303,6 +303,22 @@ def test_enrollment_rejects_wrong_lab_and_code_can_be_revoked(tmp_path):
                         request_id=str(uuid4()), hostname="pc", display_name=None, operating_system="linux")
 
 
+def test_expired_and_revoked_device_codes_cannot_be_redeemed(tmp_path):
+    _, _, service, node_id, _ = setup(tmp_path)
+    expired, expired_public = service.issue("lab-rit")
+    state = json.loads(service.path.read_text())
+    state["codes"][expired_public["code_id"]]["expires_at"] = "2000-01-01T00:00:00Z"
+    atomic_json(service.path, state)
+    service = DeviceEnrollment(service.store, service.node_enrollment)
+    with pytest.raises(ValueError, match="expired or revoked"):
+        prepare(service, node_id, expired)
+
+    revoked, revoked_public = service.issue("lab-rit")
+    assert service.revoke("lab-rit", revoked_public["code_id"])
+    with pytest.raises(ValueError, match="expired or revoked"):
+        prepare(service, node_id, revoked)
+
+
 def test_device_issue_rejects_invalid_bounds_and_pending_domain_migration(tmp_path):
     store, _, service, _, _ = setup(tmp_path)
     for hours, uses in [(0, 1), (721, 1), (24, 0), (24, 10001)]:
@@ -311,5 +327,10 @@ def test_device_issue_rejects_invalid_bounds_and_pending_domain_migration(tmp_pa
     store.config["ingest_migration"] = {"state": "staged"}
     with pytest.raises(ValueError, match="domain migration"):
         service.issue("lab-rit")
+    store.config.pop("ingest_migration")
+    code, _ = service.issue("lab-rit")
+    store.config["ingest_migration"] = {"state": "committing"}
+    with pytest.raises(ValueError, match="domain migration"):
+        prepare(service, store.labs["lab-rit"]["node_id"], code)
     with pytest.raises(ValueError, match="restricted to one existing computer"):
         service.issue("lab-rit", allow_existing=True)
