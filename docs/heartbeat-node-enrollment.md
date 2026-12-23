@@ -1,6 +1,6 @@
 # Heartbeat node enrollment and certificates (Phase 7B.3)
 
-This is the development implementation of central, one-node-per-laboratory enrollment. It does not enroll agent computers (that is Phase 7B.4) and is not a production PKI deployment. No CA private key or certificate has been created in the local pilot volume.
+This documents central heartbeat-node enrollment and the subsequent Phase 7B.4 device enrollment and certificate lifecycle. It is not a production PKI deployment. No CA private key or certificate has been created in the genuine local pilot volume.
 
 ## Architecture and durable state
 
@@ -77,9 +77,42 @@ sudo systemctl start lab-monitor-node.service
 
 The renewal command uses the existing node bearer and a new local key/CSR; the previous key remains on disk and its certificate serial is added to the central CRL. It stores new versioned files first and atomically updates the active file paths. If the command is interrupted, rerun it; a persisted local CSR and central fingerprint make exact retries return the same certificate. The current user agent is not yet wired to install CA roots automatically; signed universal installer trust delivery remains Phase 7B.5. During development, a monitored agent requires the root CA through its existing `--ca-bundle` option.
 
-## Current agent/device credentials and retirement
+## Device enrollment and lifecycle (Phase 7B.4)
 
-Automated agent enrollment is not included in 7B.3. Until 7B.4, issue a unique credential using the existing node CLI only after the agent prints or retrieves its stable UUID:
+An administrator issues a separate device code on the laboratory details page. Device codes are 256-bit random, SHA-256 hashed at rest, lab-scoped, expiry bounded (default 24 hours, maximum 30 days), and successful-use bounded. New-device codes can cover multiple uses; a code authorizing an existing identity must target one UUID and is limited to one use. Raw codes are shown once in an authenticated no-store response and entered at a hidden installer/CLI prompt. Expected computer count only suggests a default use count; it creates no placeholders.
+
+The agent creates and persists its UUID and request ID before contacting its assigned node. It communicates only with that node over verified HTTPS. The node authenticates to central using its node credential; central checks lab/node membership and reserves the code use durably. Central returns a unique device bearer, approved node URL, CA certificate and signed CRL to the authenticated node; the node durably stores a hash and locally authenticates the new token before replying. Central commit is retried from the node's durable enrollment queue if the response or acknowledgment is lost. Exact retries reuse the same identity/token; changing request identity data is rejected. The agent saves the token and CA/CRL files with restrictive permissions and atomically saves config. It records whether central commit is complete or pending without reporting the enrollment code or token.
+
+On a development Linux agent, the shared client is available through:
+
+```sh
+sudo lab-monitor --data-dir /var/lib/lab-monitor enroll --lab <LAB_ID> \
+  --node-url https://<approved-node-hostname>:8201
+```
+
+The command prompts for the one-time code without echo. A computer that also hosts the lab node runs one ordinary agent enrollment as a monitored computer; the node itself retains its separate node identity. Do not install a second agent instance.
+
+Existing computers must be explicitly targeted when an administrator enables re-enrollment. The node stages the new hash alongside the existing credential. The old token remains accepted until the device uses the new token; its first authenticated request promotes it and queues a central acknowledgment. Retiring a device revokes the central credential and the node removes its local credential on the next authenticated config poll; event files and onboarding metadata remain. Offline-node revocation is delayed until reconnection. Re-enrollment after retirement is not available through the ordinary code path and requires a separately reviewed administrative recovery procedure.
+
+An administrator can edit display names and retire devices on computer details. Changing a device's laboratory is not available; it requires a reviewed migration workflow. Device codes and node codes are distinct and cannot authenticate routine traffic.
+
+### Heartbeat replacement and history recovery
+
+Before replacing an online heartbeat node, central requires a fresh snapshot reporting zero pending historical events. If the old node is unreachable, an administrator must explicitly acknowledge that unrecovered history may remain on disk; the credential is never reactivated for recovery. A secure bulk-recovery workflow is not automated yet. If the old node is lost, its local-only records may be unrecoverable. Central deduplicates later recovered events by event ID and rejects conflicting payloads. No event is fabricated.
+
+### Automatic node certificate renewal and revocation
+
+The node's persistent renewal worker starts renewal when two days remain, creates a new local P-256 key/CSR, authenticates with the node bearer, and stores versioned key/certificate files before an atomic active-config switch. It requests a supervised process restart so Uvicorn loads the new certificate; prior files remain for rollback. Errors use persisted exponential retry from 60 seconds up to six hours. Only exception types are logged. If retry-state storage fails, the worker remains alive and tries again next tick, but restart can lose that unsaved backoff. Generic service integration exists; native supervisor restart and real-network renewal remain later validation gates.
+
+The central service issues a signed CRL valid for 24 hours. Nodes refresh it every five minutes with bounded backoff. Enrolled agents check the signed issuer, signature, validity window and freshness; they refresh from their node hourly over CA-verified TLS and enable OpenSSL leaf-CRL checking. A still-valid cached CRL may be used during a network outage. Once `nextUpdate` plus five minutes of allowed clock skew passes, network requests fail closed while local event recording continues. A disconnected agent cannot learn a new revocation immediately. Legacy agents without configured `tls_crl_file` retain CA-only compatibility until separately re-enrolled/upgraded.
+
+### Production CA custody plan
+
+Production preparation requires a dedicated CAI service identity, encrypted host storage, mode-restricted access, encrypted offline backups with dual-control recovery, recorded key fingerprints, restore testing and a documented expiry/rotation window. Back up the CA key, enrollment seed, certificate registry and CRL as one consistent generation. Rotation should ship a new verified trust chain, overlap old/new trust for a bounded migration, reissue node certificates, publish a new CRL, and retire the old CA only after acknowledgments. These controls are a plan, not implemented hardware custody. No production CA key has been generated.
+
+### Legacy manual credential workflow (compatibility only)
+
+The previous node CLI credential workflow remains for existing/manual installations:
 
 ```sh
 DEVICE_UUID='UUID_FROM_AGENT_CONFIG'
@@ -94,7 +127,7 @@ The node CLI creates the token file exclusively with mode 0600. Transfer it via 
 lab-monitor-node --data-dir /var/lib/lab-monitor-node retire-device --device-id "$DEVICE_UUID"
 ```
 
-This revokes that node's device credential and leaves JSONL records in place. Agent-side credential provisioning is centralized only in Phase 7B.4.
+This revokes that node's device credential and leaves JSONL records in place. Prefer authenticated dashboard device retirement and automated enrollment for newly provisioned computers; keep this CLI path for manually managed legacy credentials.
 
 For the single administrator, use Settings → Administrator account to change its password (other sessions are invalidated and pending enrollment codes are revoked). For recovery, stop the central service, run `lab-monitor-central --data-dir … recover-admin` with hidden prompts, then restart central; recovery preserves lab/node credentials and history and revokes pending codes. Do not use legacy `rotate-admin-token` as a multi-account mechanism.
 
@@ -121,8 +154,8 @@ The node can be configured with an explicit hostname override in enrollment. If 
 - Rate counters are in memory and reset on central restart; 256-bit codes and ten-minute expiry limit guessing, but persistent distributed rate limiting is not present. The service is single-process and the central lock enforces one writer.
 - System clock drift can reject a valid code or certificate. Certificates allow only one minute of not-before skew; reliable time sync is required.
 - An exact enrollment retry is safe after central restart. An unrecognized node with a different request ID cannot reuse a consumed code. A lost local filesystem or CA seed requires a new administrator code and can invalidate deterministic token recovery.
-- Replacing a node revokes the old central bearer. Any event backlog still on a retired/replaced node remains on its disk, but cannot reach central using the revoked credential; recover/export it before replacement if central delivery is required.
+- Replacing a node revokes the old central bearer. An online old node must report zero pending records. If it is unreachable, replacement requires a typed acknowledgment of possible loss; automated secure bulk recovery is still deferred and old local history may be unrecovered.
 - Central and node durable files are JSON/JSONL; public cert/CRL payloads and code records can grow. Event history remains append-only; enrollment state is separate.
-- Certificate CRL enforcement at agents is deferred; seven-day lifetime is a bound, not immediate revocation.
-- The node TLS service is prepared through Uvicorn cert/key options. Native systemd lifecycle, TLS handshake from another machine, host interface binding, Docker host networking, Avahi, IPv6, automatic agent trust bootstrap, Windows/macOS node modes, and production CA custody are not validated.
+- CRL enforcement is active only for newly enrolled agents carrying `tls_crl_file`; legacy CA-only configurations are backward compatible and do not gain revocation checks automatically. Disconnected clients cannot receive immediate revocation.
+- The node TLS service uses Uvicorn cert/key options and renewal logic requests a supervisor restart. Native systemd lifecycle, TLS handshake from another machine, host interface binding, Docker host networking, Avahi, IPv6, automatic signed-installer CA trust, Windows/macOS heartbeat modes, and production CA custody remain unvalidated.
 - Phase 7B.5 owns universal bootstrap/install-mode integration and automatic trust distribution. No unsupported Windows/macOS heartbeat artifact is advertised.

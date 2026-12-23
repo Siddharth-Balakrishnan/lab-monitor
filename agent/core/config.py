@@ -28,6 +28,7 @@ class Config:
     retry_maximum_seconds: int = 60
     shutdown_budget_seconds: int = 3
     tls_ca_file: str | None = None
+    tls_crl_file: str | None = None
 
     @classmethod
     def from_dict(cls, data: dict[str, object]) -> "Config":
@@ -58,12 +59,15 @@ class Config:
             tls_ca_file = data.get("tls_ca_file")
             if tls_ca_file is not None and (not isinstance(tls_ca_file, str) or not tls_ca_file.strip()):
                 raise ValueError("invalid TLS CA bundle path")
+            tls_crl_file = data.get("tls_crl_file")
+            if tls_crl_file is not None and (not isinstance(tls_crl_file, str) or not tls_crl_file.strip() or not tls_ca_file):
+                raise ValueError("TLS CRL requires a trusted CA bundle")
             intervals = {name: data.get(name, default) for name, default in (("heartbeat_interval_seconds", 30), ("sync_interval_seconds", 60), ("retry_initial_seconds", 2), ("retry_maximum_seconds", 60), ("shutdown_budget_seconds", 3))}
             if any(type(value) is not int or value < 1 or value > 3600 for value in intervals.values()):
                 raise ValueError("invalid interval")
             if intervals["retry_initial_seconds"] > intervals["retry_maximum_seconds"]:
                 raise ValueError("retry initial exceeds maximum")
-            return cls(device_id=str(data["device_id"]), laboratory_id=lab, heartbeat_node_url=url.rstrip("/"), credential_file=credential, system_hostname=hostname, display_name=display, tls_ca_file=tls_ca_file, **intervals)
+            return cls(device_id=str(data["device_id"]), laboratory_id=lab, heartbeat_node_url=url.rstrip("/"), credential_file=credential, system_hostname=hostname, display_name=display, tls_ca_file=tls_ca_file, tls_crl_file=tls_crl_file, **intervals)
         except KeyError as exc:
             raise ValueError(f"missing configuration field: {exc.args[0]}") from exc
 
@@ -85,7 +89,7 @@ def load_config(directory: Path, *, hostname: str | None = None, update_hostname
     return config
 
 
-def initialize_config(directory: Path, *, laboratory_id: str, heartbeat_node_url: str, credential_file: str, display_name: str | None = None, hostname: str | None = None, device_id: str | None = None, tls_ca_file: str | None = None) -> Config:
+def initialize_config(directory: Path, *, laboratory_id: str, heartbeat_node_url: str, credential_file: str, display_name: str | None = None, hostname: str | None = None, device_id: str | None = None, tls_ca_file: str | None = None, tls_crl_file: str | None = None) -> Config:
     path = directory / "config.json"
     if path.exists():
         existing = load_config(directory, hostname=hostname, update_hostname=True)
@@ -97,8 +101,10 @@ def initialize_config(directory: Path, *, laboratory_id: str, heartbeat_node_url
             updated["display_name"] = display_name
         if tls_ca_file is not None:
             updated["tls_ca_file"] = tls_ca_file
+        if tls_crl_file is not None:
+            updated["tls_crl_file"] = tls_crl_file
         config = Config.from_dict(updated)
     else:
-        config = Config.from_dict({"schema_version": 1, "device_id": device_id or str(uuid4()), "laboratory_id": laboratory_id, "heartbeat_node_url": heartbeat_node_url, "credential_file": credential_file, "system_hostname": hostname or socket.gethostname(), "display_name": display_name, "tls_ca_file": tls_ca_file})
+        config = Config.from_dict({"schema_version": 1, "device_id": device_id or str(uuid4()), "laboratory_id": laboratory_id, "heartbeat_node_url": heartbeat_node_url, "credential_file": credential_file, "system_hostname": hostname or socket.gethostname(), "display_name": display_name, "tls_ca_file": tls_ca_file, "tls_crl_file": tls_crl_file})
     atomic_json(path, config.to_dict())
     return config

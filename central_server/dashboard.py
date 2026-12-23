@@ -73,6 +73,7 @@ def install_dashboard(app, store: CentralStore) -> None:
     default_secure = bool(config.get("dashboard_secure_cookies", False))
     auth = BrowserAuth(store.authenticate_admin)
     enrollment = app.state.node_enrollment
+    device_enrollment = app.state.device_enrollment
     asset_version = dashboard_asset_version()
     app.state.browser_auth = auth
     templates = Environment(loader=FileSystemLoader(ROOT / "templates"), autoescape=select_autoescape(["html"]), enable_async=False)
@@ -133,7 +134,7 @@ def install_dashboard(app, store: CentralStore) -> None:
         result = []
         for device in devices:
             row = dict(device)
-            row["name"] = row.get("display_name") or row.get("system_hostname") or row["device_id"]
+            row["name"] = row.get("admin_display_name") or row.get("display_name") or row.get("system_hostname") or row["device_id"]
             row["last_startup"] = latest(row, "startup")
             row["last_shutdown"] = latest(row, "shutdown")
             result.append(row)
@@ -363,11 +364,14 @@ def install_dashboard(app, store: CentralStore) -> None:
         if lab_id not in store.labs:
             raise HTTPException(404, "laboratory not found")
         replace = str(form.get("replace", "")) == "true"
+        acknowledge_unrecovered = str(form.get("acknowledge_unrecovered", "")) == "true"
         expected = "REPLACE" if replace else "ENROLL"
         if form.get("confirm") != expected:
             raise HTTPException(400, f"type {expected} to confirm heartbeat node enrollment")
         try:
-            code, details = enrollment.issue_code(lab_id, str(form.get("heartbeat_hostname", "")).strip(), replace=replace)
+            code, details = enrollment.issue_code(lab_id, str(form.get("heartbeat_hostname", "")).strip(),
+                                                  replace=replace,
+                                                  acknowledge_unrecovered=acknowledge_unrecovered)
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from None
         response = html(request, "node-enrollment-once.html", lab=store.lab(lab_id), code=code, details=details)
@@ -388,6 +392,64 @@ def install_dashboard(app, store: CentralStore) -> None:
             raise HTTPException(503, "enrollment code revocation could not be saved") from None
         return RedirectResponse(f"/laboratories/{lab_id}", status_code=303)
 
+    @router.post("/laboratories/{lab_id}/device-enrollment-code")
+    async def issue_device_enrollment_code(request: Request, lab_id: str):
+        form = await checked_form(request)
+        if lab_id not in store.labs:
+            raise HTTPException(404, "laboratory not found")
+        try:
+            expires_hours = int(str(form.get("expires_hours", "24")))
+            max_uses = int(str(form.get("max_uses", "1")))
+        except ValueError:
+            raise HTTPException(400, "expiry and maximum uses must be whole numbers") from None
+        target_device_id = str(form.get("target_device_id", "")).strip() or None
+        allow_existing = str(form.get("allow_existing", "")) == "true"
+        if form.get("confirm") != "ENROLL":
+            raise HTTPException(400, "type ENROLL to confirm")
+        try:
+            code, details = device_enrollment.issue(lab_id, expires_hours=expires_hours,
+                                                     max_uses=max_uses,
+                                                     allow_existing=allow_existing,
+                                                     target_device_id=target_device_id)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from None
+        response = html(request, "device-enrollment-once.html", lab=store.lab(lab_id),
+                        code=code, details=details)
+        response.headers["Cache-Control"] = "no-store, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        return response
+
+    @router.post("/laboratories/{lab_id}/device-enrollment-code/{code_id}/revoke")
+    async def revoke_device_enrollment_code(request: Request, lab_id: str, code_id: str):
+        form = await checked_form(request)
+        if form.get("confirm") != "REVOKE":
+            raise HTTPException(400, "type REVOKE to revoke this device code")
+        if not device_enrollment.revoke(lab_id, code_id):
+            raise HTTPException(409, "device enrollment code is no longer active")
+        return RedirectResponse(f"/laboratories/{lab_id}", status_code=303)
+
+    @router.post("/computers/{lab_id}/{device_id}/name")
+    async def set_device_display_name(request: Request, lab_id: str, device_id: str):
+        form = await checked_form(request)
+        try:
+            store.set_device_display_name(lab_id, device_id, str(form.get("display_name", "")))
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return RedirectResponse(f"/computers/{lab_id}/{device_id}", status_code=303)
+
+    @router.post("/computers/{lab_id}/{device_id}/retire")
+    async def retire_computer(request: Request, lab_id: str, device_id: str):
+        form = await checked_form(request)
+        if form.get("confirm") != "RETIRE":
+            raise HTTPException(400, "type RETIRE to revoke this device and retain its history")
+        try:
+            device_enrollment.retire(lab_id, device_id)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return RedirectResponse(f"/computers/{lab_id}/{device_id}", status_code=303)
+
     @router.get("/laboratories/{lab_id}")
     def laboratory(request: Request, lab_id: str):
         session(request)
@@ -397,6 +459,7 @@ def install_dashboard(app, store: CentralStore) -> None:
         devices = decorate(all_devices(lab_id))
         return html(request, "laboratory.html", lab=lab, devices=devices,
                     enrollment_state=enrollment.public_lab_state(lab_id),
+                    device_codes=device_enrollment.list_for_lab(lab_id),
                     enrollment_code_pending=any(row.get("laboratory_id") == lab_id and row.get("state") == "pending"
                                                 for row in enrollment.codes["codes"].values()))
 

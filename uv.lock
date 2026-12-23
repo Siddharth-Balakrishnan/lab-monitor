@@ -357,6 +357,7 @@ name = "lab-monitor"
 version = "0.6.3"
 source = { editable = "." }
 dependencies = [
+    { name = "cryptography" },
     { name = "httpx" },
     { name = "psutil" },
 ]
@@ -378,7 +379,6 @@ linux = [
     { name = "dbus-next" },
 ]
 node = [
-    { name = "cryptography" },
     { name = "fastapi" },
     { name = "uvicorn" },
 ]
@@ -395,8 +395,8 @@ windows = [
 [package.metadata]
 requires-dist = [
     { name = "argon2-cffi", marker = "extra == 'central'", specifier = ">=23.1,<26" },
+    { name = "cryptography", specifier = ">=44,<47" },
     { name = "cryptography", marker = "extra == 'central'", specifier = ">=44,<47" },
-    { name = "cryptography", marker = "extra == 'node'", specifier = ">=44,<47" },
     { name = "dbus-next", marker = "extra == 'linux'", specifier = ">=0.2.3,<1" },
     { name = "fastapi", marker = "extra == 'central'", specifier = ">=0.115,<1" },
     { name = "fastapi", marker = "extra == 'node'", specifier = ">=0.115,<1" },

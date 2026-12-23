@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import getpass
 import json
 import os
 import sys
@@ -16,7 +17,7 @@ from agent.platforms.linux.boot import LinuxPowerSession
 from agent.diagnostics import diagnose, service_status
 from agent.platforms.windows.boot import WindowsPowerSession
 from agent.runtime import main as run_service
-from agent.storage.files import atomic_json, read_jsonl
+from agent.storage.files import atomic_json, read_json, read_jsonl
 from agent.storage.files import ensure_directory
 from agent.storage.lock import AgentLock
 from agent.sync.state import SyncState
@@ -40,6 +41,11 @@ def parser() -> argparse.ArgumentParser:
     test.add_argument("--json", action="store_true")
     test.add_argument("--output", type=Path)
     commands.add_parser("sync")
+    enroll = commands.add_parser("enroll", help="enroll this computer with its assigned heartbeat node")
+    enroll.add_argument("--lab", required=True)
+    enroll.add_argument("--node-url", required=True)
+    enroll.add_argument("--display-name")
+    enroll.add_argument("--ca-bundle", type=Path, help="development/internal CA PEM used to verify the heartbeat node")
     service = commands.add_parser("service")
     service.add_argument("action", choices=("status",))
     config = commands.add_parser("config")
@@ -81,6 +87,18 @@ def execute(args: argparse.Namespace) -> int:
             run_macos(directory)
         else:
             run_service(directory)
+        return 0
+    if args.command == "enroll":
+        from agent.enrollment import enroll_device
+        code = getpass.getpass("Single-use laboratory device enrollment code: ")
+        config = enroll_device(directory, laboratory_id=args.lab, node_url=args.node_url,
+                               code=code, display_name=args.display_name, ca_bundle=args.ca_bundle)
+        print(f"Enrolled device {config.device_id} in {config.laboratory_id}")
+        print("The heartbeat node verified the new device credential. No token was displayed.")
+        state = read_json(directory / "enrollment-state.json", {})
+        if state.get("device_id") == config.device_id:
+            print(f"Central registration: {state.get('central_registration', 'pending')}")
+        print(f"Configuration and credential are stored under {directory}")
         return 0
     if args.command == "config" and args.config_command == "init":
         ensure_directory(directory)

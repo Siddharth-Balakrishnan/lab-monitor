@@ -52,7 +52,8 @@ def make_csr(hostname: str = "virtusa-12.local", *, key=None, extra_extension=No
 
 
 def code_for(enrollment: NodeEnrollment, hostname="virtusa-12.local"):
-    return enrollment.issue_code("rit-virtusa", hostname, replace=True)
+    return enrollment.issue_code("rit-virtusa", hostname, replace=True,
+                                 acknowledge_unrecovered=True)
 
 
 def body(code, csr, node_id=None, request_id=None):
@@ -156,7 +157,10 @@ def test_api_authentication_rate_limit_and_public_ca_are_scoped(tmp_path):
     csr, _ = make_csr()
     with TestClient(app) as client:
         assert client.get("/api/v1/pki/ca.pem").status_code == 200
-        assert client.get("/api/v1/pki/crl.pem").status_code == 404
+        crl_response = client.get("/api/v1/pki/crl.pem")
+        assert crl_response.status_code == 200
+        from shared.revocation import validate_crl
+        validate_crl(service.ca_cert_path.read_bytes(), crl_response.content)
         result = client.post("/api/v1/node-enrollment/redeem", json={"schema_version": 1, "laboratory_id": "rit-virtusa", "enrollment_code": code, "node_id": str(uuid4()), "request_id": str(uuid4()), "csr_pem": csr})
         assert result.status_code == 200, result.text
         assert "node_credential" in result.json()
@@ -180,7 +184,7 @@ def test_dashboard_admin_enrollment_code_is_one_time_revocable_and_csrf_protecte
         url = "/laboratories/rit-virtusa/node/enrollment-code"
         bad = client.post(url, data={"csrf": "bad", "heartbeat_hostname": "virtusa-12.local", "replace": "true", "confirm": "REPLACE"})
         assert bad.status_code == 403
-        issued = client.post(url, data={"csrf": csrf, "heartbeat_hostname": "virtusa-12.local", "replace": "true", "confirm": "REPLACE"})
+        issued = client.post(url, data={"csrf": csrf, "heartbeat_hostname": "virtusa-12.local", "replace": "true", "acknowledge_unrecovered": "true", "confirm": "REPLACE"})
         assert issued.status_code == 200
         assert issued.headers["cache-control"] == "no-store, max-age=0"
         code = re.search(r'<textarea[^>]*>([^<]+)</textarea>', issued.text).group(1)
@@ -244,7 +248,7 @@ def test_enrollment_replacement_is_explicit_and_revokes_old_node_credential(tmp_
     with pytest.raises(ValueError, match="explicitly authorize replacement"):
         service.issue_code("rit-virtusa", "virtusa-12.local", replace=False)
     csr, _ = make_csr()
-    code, _ = service.issue_code("rit-virtusa", "virtusa-12.local", replace=True)
+    code, _ = service.issue_code("rit-virtusa", "virtusa-12.local", replace=True, acknowledge_unrecovered=True)
     response = service.redeem("rit-virtusa", code, str(uuid4()), csr, str(uuid4()))
     assert old["node_id"] != response["node_id"]
     assert old["token_hash"] != store.credentials["nodes"]["rit-virtusa"]["token_hash"]
@@ -269,7 +273,7 @@ def test_retired_lab_and_active_domain_migration_cannot_issue_enrollment(tmp_pat
     with pytest.raises(ValueError, match="domain migration"):
         service.issue_code("rit-virtusa", "virtusa-12.local", replace=True)
     store.config["ingest_migration"] = {"state": "complete"}
-    code, _ = service.issue_code("rit-virtusa", "virtusa-12.local", replace=True)
+    code, _ = service.issue_code("rit-virtusa", "virtusa-12.local", replace=True, acknowledge_unrecovered=True)
     store.retire_laboratory("rit-virtusa")
     csr, _ = make_csr()
     with pytest.raises(ValueError, match="active laboratory"):

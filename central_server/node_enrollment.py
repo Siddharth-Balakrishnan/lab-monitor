@@ -112,8 +112,10 @@ class NodeEnrollment:
             serialization.PrivateFormat.PKCS8, serialization.NoEncryption()), mode=0o600)
         atomic_write(self.ca_cert_path, certificate.public_bytes(serialization.Encoding.PEM), mode=0o644)
         atomic_write(self.seed_path, secrets.token_bytes(32), mode=0o600)
+        self._write_crl(key, certificate)
 
-    def issue_code(self, lab_id: str, hostname: str, *, replace: bool = False) -> tuple[str, dict[str, Any]]:
+    def issue_code(self, lab_id: str, hostname: str, *, replace: bool = False,
+                   acknowledge_unrecovered: bool = False) -> tuple[str, dict[str, Any]]:
         hostname = validate_hostname(hostname)
         with self.store.lock:
             self._load_ca()
@@ -126,6 +128,19 @@ class NodeEnrollment:
             current = self.store.credentials["nodes"].get(lab_id, {})
             if current.get("node_id") and current.get("token_hash") and not current.get("retired_at") and not replace:
                 raise ValueError("an active node exists; explicitly authorize replacement")
+            recovery = "not_replacing"
+            if replace and current.get("node_id") and current.get("token_hash") and not current.get("retired_at"):
+                pending = self.store.labs[lab_id].get("pending_historical_events")
+                if self.store.node_online(lab_id):
+                    if pending is None:
+                        raise ValueError("wait for a node snapshot before replacing this heartbeat node")
+                    if pending > 0:
+                        raise ValueError(f"old node still has {pending} historical records pending; allow it to forward them first")
+                    recovery = "drained"
+                else:
+                    if not acknowledge_unrecovered:
+                        raise ValueError("old node is unreachable; explicitly acknowledge that unforwarded history cannot be recovered")
+                    recovery = "old_node_unavailable_history_may_be_unrecovered"
             pending = [row for row in self.codes["codes"].values()
                        if row.get("laboratory_id") == lab_id and row.get("state") == "pending"]
             for row in pending:
@@ -137,7 +152,8 @@ class NodeEnrollment:
             row = {"code_hash": _code_hash(code), "laboratory_id": lab_id,
                    "hostname": hostname, "replace": bool(replace), "state": "pending",
                    "created_at": _stamp(created), "expires_at": _stamp(created + timedelta(seconds=CODE_TTL_SECONDS)),
-                   "attempts": 0, "code_id": code_id}
+                   "attempts": 0, "code_id": code_id,
+                   "replacement_recovery": recovery}
             codes = {"schema_version": 1, "codes": {**self.codes["codes"], code_id: row}}
             atomic_json(self.codes_path, codes)
             self.codes = codes
@@ -200,16 +216,32 @@ class NodeEnrollment:
         issued = self.certificates["labs"].get(lab_id, {})
         pending = [row for row in self.codes["codes"].values()
                    if row.get("laboratory_id") == lab_id and row.get("state") == "pending"]
-        state = lab.get("node_enrollment_state", "not_enrolled")
-        if pending:
-            state = "code_expired" if _now() >= datetime.fromisoformat(pending[-1]["expires_at"].replace("Z", "+00:00")) else "code_issued"
-        elif issued and not issued.get("revoked_at"):
+        if lab.get("retired_at"):
+            state = "retired"
+        elif not lab.get("node_id"):
+            state = "not_registered"
+        elif issued and issued.get("revoked_at"):
+            state = "revoked"
+        elif pending:
+            state = "pending_enrollment"
+        elif issued:
             state = "enrolled"
+        else:
+            state = "legacy_manually_registered"
+        if pending:
+            state = "enrollment_code_expired" if _now() >= datetime.fromisoformat(pending[-1]["expires_at"].replace("Z", "+00:00")) else "pending_enrollment"
         cert_state = "not_issued"
         if issued:
-            cert_state = "revoked" if issued.get("revoked_at") else "expired" if _now() >= datetime.fromisoformat(issued["not_after"].replace("Z", "+00:00")) else "valid"
+            expires = datetime.fromisoformat(issued["not_after"].replace("Z", "+00:00"))
+            cert_state = ("revoked" if issued.get("revoked_at") else "expired" if _now() >= expires
+                          else "expiring" if expires - _now() <= timedelta(days=2) else "valid")
+        labels = {"not_registered": "Not registered", "legacy_manually_registered": "Legacy manually registered node",
+                  "pending_enrollment": "Pending enrollment", "enrollment_code_expired": "Enrollment code expired",
+                  "revoked": "Revoked", "retired": "Retired"}
+        enrollment_label = labels.get(state, f"Enrolled · certificate {cert_state}" if issued else state.replace("_", " ").title())
         return {"heartbeat_hostname": lab.get("heartbeat_hostname"),
-                "enrollment_state": state, "certificate_state": cert_state,
+                "enrollment_state": state, "enrollment_label": enrollment_label,
+                "certificate_state": cert_state,
                 "ca_ready": self.ca_key_path.is_file() and self.ca_cert_path.is_file() and self.seed_path.is_file(),
                 "certificate_expires_at": issued.get("not_after"),
                 "certificate_serial": issued.get("serial"),
@@ -322,6 +354,7 @@ class NodeEnrollment:
             self._commit_prepared(row_id, row)
             return {"laboratory_id": lab_id, "node_id": node_id, "node_credential": token,
                     "certificate_pem": certificate, "ca_certificate_pem": self.ca_cert_path.read_text(),
+                    "crl_pem": (self.directory / "crl.pem").read_text(),
                     "certificate_expires_at": expires, "certificate_serial": serial}
 
     def _commit_prepared(self, row_id: str, row: dict[str, Any]) -> None:
@@ -354,6 +387,7 @@ class NodeEnrollment:
         token = hmac.new(seed, ("node-credential\0" + row["code_id"] + "\0" + row["node_id"] + "\0" + row["request_id"] + "\0" + fingerprint).encode(), hashlib.sha256).hexdigest()
         return {"laboratory_id": lab_id, "node_id": row["node_id"], "node_credential": token,
                 "certificate_pem": row["certificate_pem"], "ca_certificate_pem": self.ca_cert_path.read_text(),
+                "crl_pem": (self.directory / "crl.pem").read_text(),
                 "certificate_expires_at": row["certificate_expires_at"], "certificate_serial": row["certificate_serial"]}
 
     def renew(self, lab_id: str, node_id: str, csr_pem: str) -> dict[str, str]:
@@ -368,6 +402,7 @@ class NodeEnrollment:
             if prior.get("node_id") == node_id and prior.get("csr_fingerprint") == csr_fingerprint:
                 return {"certificate_pem": prior["certificate_pem"],
                         "ca_certificate_pem": self.ca_cert_path.read_text(),
+                        "crl_pem": (self.directory / "crl.pem").read_text(),
                         "certificate_expires_at": prior["not_after"], "certificate_serial": prior["serial"]}
             ca_key, ca_cert, _ = self._load_ca()
             certificate, serial, expires = self._sign(csr, hostname, ca_key, ca_cert)
@@ -380,7 +415,9 @@ class NodeEnrollment:
             atomic_json(self.certs_path, certs)
             self.certificates = certs
             self._write_crl(ca_key, ca_cert)
-            return {"certificate_pem": certificate, "ca_certificate_pem": self.ca_cert_path.read_text(), "certificate_expires_at": expires, "certificate_serial": serial}
+            return {"certificate_pem": certificate, "ca_certificate_pem": self.ca_cert_path.read_text(),
+                    "crl_pem": (self.directory / "crl.pem").read_text(),
+                    "certificate_expires_at": expires, "certificate_serial": serial}
 
     def _write_crl(self, ca_key, ca_cert) -> None:
         now = _now()

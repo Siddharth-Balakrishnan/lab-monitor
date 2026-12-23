@@ -68,6 +68,14 @@ class HTTPCentralForwarder:
             raise ValueError("invalid central migration instruction")
         return value
 
+    def retired_devices(self, laboratory_id: str) -> list[str]:
+        response = self._post("/api/v1/nodes/config", {"schema_version": 1,
+                             "laboratory_id": laboratory_id, "node_id": self.node_id})
+        value = response.get("retired_device_ids", [])
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise ValueError("invalid central device retirement instruction")
+        return value
+
     def verify_migration_target(self, target_url: str, laboratory_id: str, migration_id: str) -> None:
         response = self._post_to(target_url, "/api/v1/nodes/config", {
             "schema_version": 1, "laboratory_id": laboratory_id, "node_id": self.node_id,
@@ -84,6 +92,32 @@ class HTTPCentralForwarder:
         if active_url is not None:
             body["active_url"] = active_url
         self._post("/api/v1/nodes/config/ack", body)
+
+    def prepare_device_enrollment(self, body: dict[str, Any]) -> dict[str, Any]:
+        return self._post("/api/v1/nodes/devices/enrollment/prepare", body)
+
+    def commit_device_enrollment(self, laboratory_id: str, device_id: str, request_id: str) -> None:
+        self._post("/api/v1/nodes/devices/enrollment/commit", {
+            "schema_version": 1, "laboratory_id": laboratory_id, "node_id": self.node_id,
+            "device_id": device_id, "request_id": request_id})
+
+    def confirm_device_credential(self, laboratory_id: str, device_id: str, token_hash: str) -> None:
+        self._post("/api/v1/nodes/devices/credential/confirm", {
+            "schema_version": 1, "laboratory_id": laboratory_id, "node_id": self.node_id,
+            "device_id": device_id, "token_hash": token_hash})
+
+    def acknowledge_device_retirements(self, laboratory_id: str, device_ids: list[str]) -> None:
+        self._post("/api/v1/nodes/devices/revocations/ack", {
+            "schema_version": 1, "laboratory_id": laboratory_id, "node_id": self.node_id,
+            "device_ids": device_ids})
+
+    def fetch_crl(self) -> bytes:
+        response = self.client.get(self.url + "/api/v1/pki/crl.pem", timeout=self.timeout,
+                                   follow_redirects=False)
+        response.raise_for_status()
+        if len(response.content) > 1_048_576:
+            raise ValueError("central revocation list is too large")
+        return response.content
 
 
 class NodeCentralWorker:
@@ -103,6 +137,10 @@ class NodeCentralWorker:
         self.next_migration = 0.0
         self.migration_interval = min(30.0, float(self.status_interval))
         self.migration_delay = 2.0
+        self.next_enrollment_sync = 0.0
+        self.enrollment_delay = 2.0
+        self.next_crl = 0.0
+        self.crl_delay = 2.0
         self.logger = logging.getLogger("lab_monitor.node.forwarding")
 
     def _migration_state(self) -> dict[str, Any]:
@@ -157,11 +195,12 @@ class NodeCentralWorker:
                                         "state": "rolled_back", "previous_url": previous})
 
     def _snapshot(self) -> list[dict[str, Any]]:
-        devices = self.store.all_devices()
+        devices = [item for item in self.store.all_devices() if not item.get("retired_at")]
+        pending_event_count = len(self.state.pending(self.store.all_events()))
         pages = [devices[index:index + 50] for index in range(0, len(devices), 50)] or [[]]
         snapshot_id = str(uuid4())
         generated_at = utc_now()
-        return [{"schema_version": 1, "laboratory_id": self.store.lab_id, "node_id": self.store.config["node_id"], "snapshot_id": snapshot_id, "generated_at": generated_at, "software_version": "0.3.0", "part_index": index, "part_count": len(pages), "devices": page} for index, page in enumerate(pages)]
+        return [{"schema_version": 1, "laboratory_id": self.store.lab_id, "node_id": self.store.config["node_id"], "snapshot_id": snapshot_id, "generated_at": generated_at, "software_version": "0.3.0", "pending_historical_events": pending_event_count, "part_index": index, "part_count": len(pages), "devices": page} for index, page in enumerate(pages)]
 
     def _pending_batch(self) -> list[dict[str, Any]]:
         pending = self.state.pending(self.store.all_events())
@@ -207,6 +246,38 @@ class NodeCentralWorker:
                     self.logger.warning("central status sync failed: %s", type(exc).__name__)
                     self.next_status = now + self.status_delay * (1 + 0.2 * self.jitter())
                     self.status_delay = min(60, self.status_delay * 2)
+            if now >= self.next_enrollment_sync and callable(getattr(self.forwarder, "commit_device_enrollment", None)):
+                try:
+                    retired_ids = self.forwarder.retired_devices(self.store.lab_id)
+                    for device_id in retired_ids:
+                        self.store.retire_device_local(device_id)
+                    if retired_ids and callable(getattr(self.forwarder, "acknowledge_device_retirements", None)):
+                        self.forwarder.acknowledge_device_retirements(self.store.lab_id, retired_ids)
+                    for item in self.store.pending_enrollments():
+                        self.forwarder.commit_device_enrollment(self.store.lab_id, item["device_id"], item["request_id"])
+                        self.store.complete_enrollment_commit(item["request_id"])
+                    for device_id, token_hash in self.store.pending_credential_acks().items():
+                        self.forwarder.confirm_device_credential(self.store.lab_id, device_id, token_hash)
+                        self.store.clear_credential_ack(device_id, token_hash)
+                    self.enrollment_delay = 2.0
+                    self.next_enrollment_sync = now + min(30.0, float(self.status_interval))
+                except Exception as exc:
+                    self.logger.warning("central device enrollment acknowledgment failed: %s", type(exc).__name__)
+                    self.next_enrollment_sync = now + self.enrollment_delay * (1 + 0.2 * self.jitter())
+                    self.enrollment_delay = min(60.0, self.enrollment_delay * 2)
+            if now >= self.next_crl and callable(getattr(self.forwarder, "fetch_crl", None)):
+                try:
+                    ca_path = self.store.config.get("tls_ca_file")
+                    if ca_path:
+                        from shared.revocation import persist_crl
+                        persist_crl(Path(ca_path), self.store.directory / "pki" / "crl.pem",
+                                    self.forwarder.fetch_crl())
+                    self.crl_delay = 2.0
+                    self.next_crl = now + 300.0
+                except Exception as exc:
+                    self.logger.warning("central CRL refresh failed: %s", type(exc).__name__)
+                    self.next_crl = now + self.crl_delay * (1 + 0.2 * self.jitter())
+                    self.crl_delay = min(300.0, self.crl_delay * 2)
             if now >= self.next_events:
                 try:
                     batch = self._pending_batch()

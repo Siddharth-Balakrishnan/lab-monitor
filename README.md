@@ -8,7 +8,7 @@ Phase 7A.1 provides a three-laboratory local Docker topology and one-Ubuntu-comp
 
 Phase 7B.1 adds single-administrator laboratory and heartbeat-node management to the central dashboard, including expected device counts, credential rotation, and history-preserving retirement. This is a development branch checkpoint, not a CAI deployment. See [laboratory management](docs/laboratory-management.md).
 
-Phase 7B.2 provides one Argon2id administrator, protected browser sessions, recovery, and editable service origins with staged node-ingest migration. Phase 7B.2.1 refines the settings/login forms and event-derived power timeline. Phase 7B.3 adds laboratory-scoped heartbeat enrollment codes, local node key/CSR generation, restricted CA signing, certificate renewal and a signed CRL. These are development implementations; the local visual review and native LAN/TLS checks remain gates. The CAI CA has not been initialized and no live network listeners were changed. See [administrator and network settings](docs/phase-7b2-admin-auth-settings.md) and [heartbeat-node enrollment](docs/heartbeat-node-enrollment.md).
+Phase 7B.2 provides one Argon2id administrator, protected browser sessions, recovery, and editable service origins with staged node-ingest migration. Phase 7B.2.1 refines the settings/login forms and event-derived power timeline. Phase 7B.3 adds laboratory-scoped heartbeat enrollment codes, local node key/CSR generation, restricted CA signing, automatic renewal, and signed CRL enforcement for newly enrolled agents. Phase 7B.4 adds hashed bounded-use device enrollment codes, two-hop agent provisioning, targeted credential rotation and history-preserving retirement. These remain development implementations; native LAN/TLS and CA custody gates remain. No production CA or public listener was created. See [administrator and network settings](docs/phase-7b2-admin-auth-settings.md) and [heartbeat-node enrollment and device lifecycle](docs/heartbeat-node-enrollment.md).
 
 ## Design documents
 
@@ -25,6 +25,8 @@ Phase 7B.2 provides one Argon2id administrator, protected browser sessions, reco
 Source development requires Python 3.12+, `psutil`, `httpx`, and Linux `dbus-next` for logind shutdown notifications. The Linux 0.6.1 offline bundle includes a relocatable Python 3.12 runtime installed under `/opt/lab-monitor/runtime/`, so a target does not need a separately installed Python. The node and central server use FastAPI and Uvicorn. Persistent storage uses only JSON and JSONL. Git version control is enabled; no external deployment has been made.
 
 For isolated development: `uv sync --extra linux --extra node --extra central --extra test`, then `uv run lab-monitor --version` and `uv run pytest -q`. `lab-monitor --data-dir <path> config init --lab LAB-01 --node-url https://node.example --credential-file <path>` prepares a local identity. The node must provision that device ID, and the central server must provision that node ID before the full sync path is active.
+
+The Phase 7B.4 development enrollment CLI is `lab-monitor --data-dir <agent-data-dir> enroll --lab <LAB_ID> --node-url https://<approved-node-hostname>:8201`. It prompts for the lab's expiring one-time device code without echo. The device UUID/request ID are persisted before network use; the agent contacts only the selected node and verifies its TLS/CRL trust. Universal installer modes and signed trust distribution remain Phase 7B.5 work.
 
 ## Web dashboard (Phase 4)
 

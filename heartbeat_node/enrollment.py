@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import getpass
+import logging
 import re
 import socket
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Callable
 from uuid import uuid4
 
 import httpx
@@ -16,6 +19,7 @@ from cryptography.x509.oid import NameOID
 
 from agent.storage.files import atomic_json, atomic_write, ensure_directory, read_json
 from central_server.network_settings import validate_origin
+from shared.revocation import persist_crl
 
 
 def _csr(data_dir: Path, hostname: str) -> tuple[str, str]:
@@ -83,6 +87,7 @@ def enroll_node(data_dir: Path, *, central_url: str, laboratory_id: str,
             transport.close()
     if payload.get("laboratory_id") != laboratory_id or payload.get("node_id") != node_id:
         raise ValueError("central enrollment response identity mismatch")
+    _validate_issued_certificate(payload["certificate_pem"], payload["ca_certificate_pem"], hostname.lower())
     pki = data_dir / "pki"
     central_credential = pki / "central-credential"
     atomic_write(central_credential, (payload["node_credential"] + "\n").encode(), mode=0o600)
@@ -91,6 +96,8 @@ def enroll_node(data_dir: Path, *, central_url: str, laboratory_id: str,
     atomic_write(version_dir / "node-chain.pem", payload["certificate_pem"].encode(), mode=0o644)
     atomic_write(version_dir / "node-key.pem", (pki / "node-key.pem").read_bytes(), mode=0o600)
     atomic_write(pki / "ca-cert.pem", payload["ca_certificate_pem"].encode(), mode=0o644)
+    if payload.get("crl_pem"):
+        persist_crl(pki / "ca-cert.pem", pki / "crl.pem", payload["crl_pem"].encode())
     config.update(central_url=central_url.rstrip("/"), central_credential_file=str(central_credential),
                   tls_cert_file=str(version_dir / "node-chain.pem"), tls_key_file=str(version_dir / "node-key.pem"),
                   tls_ca_file=str(pki / "ca-cert.pem"), node_certificate_expires_at=payload["certificate_expires_at"])
@@ -148,12 +155,15 @@ def renew_node_certificate(data_dir: Path, central_url: str | None = None,
     finally:
         if owns_client:
             transport.close()
+    _validate_issued_certificate(payload["certificate_pem"], payload["ca_certificate_pem"], hostname.lower(), key=key)
     version_dir = pki / "versions" / payload["certificate_serial"]
     ensure_directory(version_dir)
     atomic_write(version_dir / "node-key.pem", key.private_bytes(serialization.Encoding.PEM,
         serialization.PrivateFormat.PKCS8, serialization.NoEncryption()), mode=0o600)
     atomic_write(version_dir / "node-chain.pem", payload["certificate_pem"].encode(), mode=0o644)
     atomic_write(pki / "ca-cert.pem", payload["ca_certificate_pem"].encode(), mode=0o644)
+    if payload.get("crl_pem"):
+        persist_crl(pki / "ca-cert.pem", pki / "crl.pem", payload["crl_pem"].encode())
     config.update(tls_cert_file=str(version_dir / "node-chain.pem"),
                   tls_key_file=str(version_dir / "node-key.pem"),
                   node_certificate_expires_at=payload["certificate_expires_at"])
@@ -161,6 +171,82 @@ def renew_node_certificate(data_dir: Path, central_url: str | None = None,
     key_path.unlink(missing_ok=True)
     csr_path.unlink(missing_ok=True)
     return {"certificate_expires_at": payload["certificate_expires_at"], "certificate_serial": payload["certificate_serial"]}
+
+
+def _validate_issued_certificate(certificate_pem: str, ca_pem: str, hostname: str,
+                                 *, key=None) -> None:
+    try:
+        certificate = x509.load_pem_x509_certificate(certificate_pem.encode("ascii"))
+        ca = x509.load_pem_x509_certificate(ca_pem.encode("ascii"))
+        now = datetime.now(timezone.utc)
+        if certificate.issuer != ca.subject or certificate.not_valid_before_utc > now + timedelta(minutes=5) or certificate.not_valid_after_utc <= now:
+            raise ValueError("issued certificate is not currently valid under the configured CA")
+        names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+        if names != [hostname]:
+            raise ValueError("issued certificate hostname does not match the approved node hostname")
+        constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
+        if constraints.ca:
+            raise ValueError("server certificate unexpectedly has CA capability")
+        if key is not None and certificate.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) != key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo):
+            raise ValueError("issued certificate does not match the locally generated key")
+        ca.public_key().verify(certificate.signature, certificate.tbs_certificate_bytes,
+                               ec.ECDSA(certificate.signature_hash_algorithm))
+    except (ValueError, TypeError, x509.ExtensionNotFound) as exc:
+        raise ValueError("central returned an invalid node certificate") from exc
+
+
+class NodeCertificateRenewer:
+    """Persistent due-time and retry state for unattended node certificate renewal."""
+
+    def __init__(self, data_dir: Path, *, renew: Callable[[Path], dict[str, str]] = renew_node_certificate,
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
+                 logger: logging.Logger | None = None):
+        self.data_dir = Path(data_dir)
+        self.path = self.data_dir / "pki" / "renewal-state.json"
+        self.renew = renew
+        self.now = now
+        self.logger = logger or logging.getLogger("lab_monitor.node.renewal")
+
+    def tick(self) -> bool:
+        config = read_json(self.data_dir / "config.json", {})
+        cert_path = config.get("tls_cert_file") if isinstance(config, dict) else None
+        if not cert_path:
+            return False
+        try:
+            pem = Path(cert_path).read_bytes()
+            certificate = x509.load_pem_x509_certificate(pem)
+            now = self.now()
+            state = read_json(self.path, {"schema_version": 1, "attempts": 0})
+            next_at = state.get("next_attempt_at")
+            if next_at and now < datetime.fromisoformat(next_at.replace("Z", "+00:00")):
+                return False
+            if certificate.not_valid_after_utc - now > timedelta(days=2):
+                state.update(attempts=0, next_attempt_at=(now + timedelta(hours=12)).isoformat().replace("+00:00", "Z"))
+                atomic_json(self.path, state)
+                return False
+            result = self.renew(self.data_dir)
+            state.update(attempts=0, last_success_at=now.isoformat().replace("+00:00", "Z"),
+                         last_certificate_serial=result.get("certificate_serial"),
+                         next_attempt_at=(now + timedelta(hours=12)).isoformat().replace("+00:00", "Z"))
+            atomic_json(self.path, state)
+            return True
+        except Exception as exc:
+            try:
+                state = read_json(self.path, {"schema_version": 1, "attempts": 0})
+                attempts = min(12, max(0, int(state.get("attempts", 0))) + 1)
+                delay = min(6 * 3600, 60 * 2 ** (attempts - 1))
+                state.update(attempts=attempts,
+                             next_attempt_at=(self.now() + timedelta(seconds=delay)).isoformat().replace("+00:00", "Z"),
+                             last_error_type=type(exc).__name__)
+                atomic_json(self.path, state)
+            except Exception as state_error:
+                # Storage failure must not terminate the supervised node's
+                # renewal loop. The next loop tick retries; no secret/error
+                # text from the transport is persisted.
+                self.logger.error("node certificate renewal state could not be persisted (%s)",
+                                  type(state_error).__name__)
+            self.logger.warning("node certificate renewal failed (%s); retry scheduled when state storage permits", type(exc).__name__)
+            return False
 
 
 def prompt_enrollment_code() -> str:

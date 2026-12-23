@@ -34,3 +34,18 @@ docker build -f infrastructure/central.Dockerfile -t lab-monitor-central:phase4 
 The [desktop screenshot](dashboard-desktop.png) and [mobile screenshot](dashboard-mobile.png) use temporary sample records under `/tmp`, separate from production data. Chrome headless was exercised at 1440 px and 390 px, including sign-in, navigation, theme switching, refresh failure, and mobile overflow. Other browser engines and physical devices remain untested.
 
 Native Linux shutdown behavior and systemd upgrade testing remain outstanding. A canceled `PrepareForShutdown(true)` notification may leave an incorrect append-only shutdown record; the correction strategy in `platform-power-events.md` has not been implemented. No production deployment occurred.
+
+## Phase 7B.4 device enrollment and power review
+
+On an active laboratory details page, enroll its heartbeat node before issuing device codes. The separate Computer enrollment form defaults to a 24-hour expiry and suggests a maximum-use value from expected minus registered computers. The expected count is informational. Use an existing-computer selector only with the explicit re-enrollment checkbox; the generated code is then restricted to that UUID and one successful use. Type `ENROLL`; the raw code is shown once on a no-store response. Revoke active codes with the typed `REVOKE` confirmation. Do not copy codes into URLs, shell history, screenshots, or logs.
+
+The development agent flow is:
+
+```sh
+sudo lab-monitor --data-dir /var/lib/lab-monitor enroll \
+  --lab <LAB_ID> --node-url https://<approved-node-hostname>:8201
+```
+
+Enter the one-time code at the hidden prompt. On success the CLI prints the stable UUID, local credential location, node-authentication verification, and whether central commit is committed or pending. If the node is offline, no config/token is committed; retain local events and retry after connectivity returns. A central-pending result is retried by the node worker. Full interactive universal installer mode and signed CA trust distribution remain Phase 7B.5.
+
+Manual local visual gate at `http://127.0.0.1:8100`: sign in, open a laboratory details page and verify the heartbeat state is separate from availability; inspect code expiry/use/status fields without generating a real pilot code; open the real computer details page and inspect the ON/OFF/unknown cards, known-time-only bar, connected timeline and interval labels. Use the Theme control to inspect both light and dark modes; resize to tablet/mobile widths. Do not generate test codes or modify the genuine pilot. The local browser automation host was unavailable during Phase 7B.4, so screenshot/visual acceptance remains pending.

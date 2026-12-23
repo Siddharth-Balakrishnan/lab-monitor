@@ -31,6 +31,25 @@
   </section>
 </div>
 
+<section class="panel management-panel device-management-panel">
+  <div class="section-head"><h2>Computer management</h2><span class="status" data-status="{{ device.enrollment_state|default('legacy_manually_registered')|upper }}">{{ device.enrollment_state|default('legacy_manually_registered')|replace('_',' ')|title }}</span></div>
+  {% if device.retired_at %}
+  <p class="retirement-note">Authentication was revoked {{ device.retired_at|local }}. Historical events and onboarding metadata are retained.</p>
+  {% else %}
+  <form class="management-form" method="post" action="/computers/{{ device.laboratory_id }}/{{ device.device_id }}/name">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Administrator display name<input name="display_name" required maxlength="255" value="{{ device.admin_display_name or device.display_name or device.system_hostname or '' }}"></label>
+    <button type="submit">Save display name</button>
+  </form>
+  <form class="lifecycle-form" method="post" action="/computers/{{ device.laboratory_id }}/{{ device.device_id }}/retire">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Retire and revoke authentication; type RETIRE<input name="confirm" required pattern="RETIRE" maxlength="6" autocomplete="off"></label>
+    <button class="danger" type="submit">Retire computer</button>
+  </form>
+  <p class="muted">To re-enroll this identity or rotate its credential, generate a code restricted to this computer on the laboratory page. The current credential remains valid until the computer uses the replacement.</p>
+  {% endif %}
+</section>
+
 <section class="panel power-summary">
   <div class="section-head">
     <h2>{{ info_heading("Power event timeline", "Durations are derived from OS startup and shutdown event timestamps, not physical power measurements. Shutdown notification time is not measured physical power-off time; intervals without evidence are unknown.", "tip-power-duration") }}</h2>

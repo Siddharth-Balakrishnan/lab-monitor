@@ -15,6 +15,7 @@ from fastapi.responses import Response
 
 from central_server.store import CentralStore
 from central_server.node_enrollment import NodeEnrollment
+from central_server.device_enrollment import DeviceEnrollment
 from heartbeat_node.store import valid_id
 from shared.events import LAB_ID, parse_utc
 
@@ -25,9 +26,11 @@ def create_app(directory: Path, *, store: CentralStore | None = None,
                allow_local_http_enrollment: bool = False) -> FastAPI:
     repository = store or CentralStore(directory)
     enrollment = NodeEnrollment(repository)
+    device_enrollment = DeviceEnrollment(repository, enrollment)
     app = FastAPI(title="Lab Monitor Central", version="1")
     app.state.store = repository
     app.state.node_enrollment = enrollment
+    app.state.device_enrollment = device_enrollment
     app.state.allow_local_http_enrollment = allow_local_http_enrollment
     enrollment_attempts: dict[str, deque[float]] = defaultdict(deque)
 
@@ -160,6 +163,66 @@ def create_app(directory: Path, *, store: CentralStore | None = None,
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(400, str(exc)) from None
 
+    @app.post("/api/v1/nodes/devices/enrollment/prepare")
+    async def prepare_device_enrollment(request: Request) -> Response:
+        require_enrollment_tls(request)
+        enrollment_rate_limit(request)
+        body = await json_body(request)
+        expected = {"schema_version", "laboratory_id", "node_id", "enrollment_code", "device_id",
+                    "request_id", "system_hostname", "display_name", "operating_system", "existing_device"}
+        if set(body) != expected or body.get("schema_version") != 1 or type(body.get("existing_device")) is not bool:
+            raise HTTPException(400, "invalid device enrollment request")
+        lab_id, node_id = node_identity(request, body)
+        try:
+            result = device_enrollment.prepare(
+                lab_id=lab_id, node_id=node_id, code=body["enrollment_code"], device_id=body["device_id"],
+                request_id=body["request_id"], hostname=body["system_hostname"],
+                display_name=body["display_name"], operating_system=body["operating_system"],
+                existing_device=body["existing_device"])
+            return Response(json.dumps(result), media_type="application/json",
+                            headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"})
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc)) from None
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/v1/nodes/devices/enrollment/commit")
+    async def commit_device_enrollment(request: Request) -> dict[str, Any]:
+        body = await json_body(request)
+        lab_id, node_id = node_identity(request, body)
+        if set(body) != {"schema_version", "laboratory_id", "node_id", "device_id", "request_id"}:
+            raise HTTPException(400, "invalid device enrollment acknowledgment")
+        try:
+            return device_enrollment.commit(lab_id=lab_id, node_id=node_id,
+                                            device_id=body["device_id"], request_id=body["request_id"])
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/v1/nodes/devices/credential/confirm")
+    async def confirm_device_credential(request: Request) -> dict[str, Any]:
+        body = await json_body(request)
+        lab_id, node_id = node_identity(request, body)
+        if set(body) != {"schema_version", "laboratory_id", "node_id", "device_id", "token_hash"}:
+            raise HTTPException(400, "invalid credential confirmation")
+        try:
+            return device_enrollment.confirm_rotation(lab_id=lab_id, node_id=node_id,
+                                                       device_id=body["device_id"], token_hash=body["token_hash"])
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/v1/nodes/devices/revocations/ack")
+    async def acknowledge_device_revocations(request: Request) -> dict[str, Any]:
+        body = await json_body(request)
+        lab_id, node_id = node_identity(request, body)
+        device_ids = body.get("device_ids")
+        if set(body) != {"schema_version", "laboratory_id", "node_id", "device_ids"} or not isinstance(device_ids, list) or len(device_ids) > 5000:
+            raise HTTPException(400, "invalid device revocation acknowledgment")
+        try:
+            device_enrollment.acknowledge_retirements(lab_id=lab_id, node_id=node_id, device_ids=device_ids)
+        except (ValueError, OSError, TypeError) as exc:
+            raise HTTPException(400, str(exc)) from None
+        return {"schema_version": 1, "acknowledged": len(device_ids)}
+
     @app.get("/api/v1/pki/ca.pem")
     def public_ca() -> Response:
         if not enrollment.ca_cert_path.is_file():
@@ -205,7 +268,10 @@ def create_app(directory: Path, *, store: CentralStore | None = None,
     async def node_config(request: Request) -> dict[str, Any]:
         body = await json_body(request)
         lab_id, node_id = node_identity(request, body)
-        return {"schema_version": 1, "migration": repository.node_migration(lab_id, node_id)}
+        retired = sorted(device_id for device_id, metadata in repository.devices.get(lab_id, {}).items()
+                         if metadata.get("retired_at"))
+        return {"schema_version": 1, "migration": repository.node_migration(lab_id, node_id),
+                "retired_device_ids": retired}
 
     @app.post("/api/v1/nodes/config/ack")
     async def node_config_ack(request: Request) -> dict[str, Any]:

@@ -6,7 +6,7 @@
 <p class="page-intro">{{ lab.laboratory_id }} · Heartbeat node <span class="status" data-node="{{ lab.laboratory_id }}" data-status="{{ lab.node_status }}">{{ lab.node_status }}</span> · Last heartbeat <time data-node-heartbeat="{{ lab.laboratory_id }}">{{ lab.last_node_heartbeat_at|local }}</time></p>
 
 <section class="panel management-panel">
-  <div class="section-head"><h2>Laboratory and node management</h2><span class="mono">Node UUID: {{ lab.node_id }}</span></div>
+  <div class="section-head"><h2>Laboratory and node management</h2><span class="mono">Node UUID: {{ lab.node_id or 'Not registered' }}</span></div>
   {% if lab.retired_at %}
   <p class="retirement-note">This laboratory was retired {{ lab.retired_at|local }}. Node authentication is revoked. Existing computer metadata and event history remain available.</p>
   {% else %}
@@ -25,11 +25,11 @@
 </section>
 
 <section class="panel management-panel node-enrollment-panel">
-  <div class="section-head"><h2>Heartbeat node enrollment</h2><span class="status" data-status="{{ enrollment_state.enrollment_state|upper }}">{{ enrollment_state.enrollment_state|replace('_',' ')|title }}</span></div>
+  <div class="section-head"><h2>Heartbeat node enrollment</h2><span class="status" data-status="{{ enrollment_state.enrollment_state|upper }}">{{ enrollment_state.enrollment_label }}</span></div>
   <dl class="management-facts">
     <div><dt>Configured hostname</dt><dd class="mono">{{ enrollment_state.heartbeat_hostname or 'Not configured' }}</dd></div>
-    <div><dt>Node identity</dt><dd class="mono">{{ lab.node_id }}</dd></div>
-    <div><dt>Certificate state</dt><dd>{{ enrollment_state.certificate_state|title }}</dd></div>
+    <div><dt>Node identity</dt><dd class="mono">{{ lab.node_id or 'Not registered' }}</dd></div>
+    <div><dt>Certificate state</dt><dd>{{ enrollment_state.certificate_state|replace('_',' ')|title }}</dd></div>
     <div><dt>Certificate expiration</dt><dd>{{ enrollment_state.certificate_expires_at|local if enrollment_state.certificate_expires_at else 'Not issued' }}</dd></div>
   </dl>
   {% if not enrollment_state.ca_ready %}<p class="warning-inline">Heartbeat enrollment is not enabled: the central node CA has not been initialized.</p>{% endif %}
@@ -37,7 +37,7 @@
   <form class="management-form enrollment-code-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/node/enrollment-code">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label>Heartbeat hostname<input name="heartbeat_hostname" value="{{ enrollment_state.heartbeat_hostname or '' }}" required maxlength="253" pattern="[A-Za-z0-9.-]+" placeholder="virtusa-12.local" autocomplete="off"></label>
-    {% if lab.node_id %}<label class="checkbox-row"><input type="checkbox" name="replace" value="true" required> Replace the currently authorized node (old node credential is revoked on successful enrollment)</label>
+    {% if lab.node_id %}<label class="checkbox-row"><input type="checkbox" name="replace" value="true" required> Replace the currently authorized node (old node credential is revoked on successful enrollment)</label><p class="muted">Last reported pending historical records: {{ lab.pending_historical_events if lab.pending_historical_events is not none else 'unknown' }}. An online node with pending records cannot be replaced.</p><label class="checkbox-row"><input type="checkbox" name="acknowledge_unrecovered" value="true"> I acknowledge an unreachable old node may contain unforwarded history</label>
     <label>Type REPLACE to confirm<input name="confirm" required pattern="REPLACE" maxlength="7" autocomplete="off"></label>
     {% else %}<input type="hidden" name="replace" value="false"><label>Type ENROLL to confirm<input name="confirm" required pattern="ENROLL" maxlength="6" autocomplete="off"></label>{% endif %}
     <button type="submit">Generate 10-minute enrollment code</button>
@@ -47,6 +47,23 @@
   {% endif %}
   <p class="muted">The node generates and retains its private key locally. Central signs only this lab's configured hostname. Central CA private key material is not sent to the node.</p>
   {% endif %}
+</section>
+
+<section class="panel management-panel device-enrollment-panel">
+  <div class="section-head"><h2>Computer enrollment</h2><span>Codes are separate from heartbeat-node enrollment.</span></div>
+  {% if not lab.retired_at and lab.node_id and enrollment_state.ca_ready %}
+  <p>Codes are lab-scoped, expire automatically, and are stored hashed. Expected computer count is {{ lab.expected_device_count if lab.expected_device_count is not none else 'not set' }}; it does not create placeholder computers.</p>
+  <form class="management-form enrollment-code-form" method="post" action="/laboratories/{{ lab.laboratory_id }}/device-enrollment-code">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Expires in hours<input name="expires_hours" type="number" min="1" max="720" value="24" required></label>
+    <label>Maximum successful enrollments<input name="max_uses" type="number" min="1" max="10000" value="{{ [1, (lab.expected_device_count or 1) - lab.device_count]|max }}" required></label>
+    <label>Existing computer (optional)<select name="target_device_id"><option value="">New computers from this laboratory</option>{% for device in devices if not device.retired_at %}<option value="{{ device.device_id }}">{{ device.admin_display_name or device.display_name or device.system_hostname or device.device_id }} · {{ device.device_id }}</option>{% endfor %}</select></label>
+    <label class="checkbox-row"><input type="checkbox" name="allow_existing" value="true"> Permit explicitly authorized re-enrollment / credential rotation</label>
+    <label>Type ENROLL to confirm<input name="confirm" required pattern="ENROLL" maxlength="7" autocomplete="off"></label>
+    <button type="submit">Generate device enrollment code</button>
+  </form>
+  {% elif not lab.node_id %}<p class="warning-inline">Enroll this laboratory's heartbeat node before generating computer codes.</p>{% elif not enrollment_state.ca_ready %}<p class="warning-inline">Initialize the protected central node CA before issuing device codes.</p>{% endif %}
+  {% if device_codes %}<div class="table-wrap"><table><thead><tr><th>Code</th><th>Status</th><th>Expiry</th><th>Successful / maximum</th><th>Remaining</th><th>Scope</th><th>Action</th></tr></thead><tbody>{% for code_row in device_codes|reverse %}<tr><td class="mono">{{ code_row.code_id[:8] if code_row.code_id else '—' }}</td><td>{{ code_row.status|replace('_',' ')|title }}</td><td>{{ code_row.expires_at|local }}</td><td>{{ code_row.successful_uses }} / {{ code_row.max_uses }}</td><td>{{ code_row.remaining_uses }}</td><td>{{ code_row.target_device_id or 'Laboratory' }}</td><td>{% if code_row.status == 'active' %}<form class="inline-action" method="post" action="/laboratories/{{ lab.laboratory_id }}/device-enrollment-code/{{ code_row.code_id }}/revoke"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="confirm" value="REVOKE"><button class="danger" type="submit">Revoke</button></form>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody></table></div>{% else %}<p class="empty">No device enrollment codes have been issued.</p>{% endif %}
 </section>
 
 <section class="panel">

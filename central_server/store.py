@@ -447,6 +447,27 @@ class CentralStore:
             self.events[lab_id][device_id] = []
             self.fingerprints[lab_id][device_id] = {}
 
+    def register_enrolled_device(self, metadata: dict[str, Any]) -> None:
+        """Durably register an administrator-authorized device enrollment."""
+        lab_id = metadata.get("laboratory_id")
+        device_id = valid_id(metadata.get("device_id"))
+        if lab_id not in self.labs or self.labs[lab_id].get("retired_at"):
+            raise ValueError("active laboratory not found")
+        if metadata.get("enrollment_state") != "active" or not metadata.get("onboarded_at"):
+            raise ValueError("invalid device enrollment metadata")
+        with self.lock:
+            existing = self.devices[lab_id].get(device_id)
+            if existing:
+                if existing.get("onboarding_source") == "device_enrollment":
+                    return
+                raise ValueError("device already exists in this laboratory")
+            if any(device_id in devices for other, devices in self.devices.items() if other != lab_id):
+                raise ValueError("device ID already belongs to another laboratory")
+            atomic_json(self._device_dir(lab_id, device_id) / "device.json", metadata)
+            self.devices[lab_id][device_id] = dict(metadata)
+            self.events[lab_id][device_id] = []
+            self.fingerprints[lab_id][device_id] = {}
+
     def _event_metadata(self, lab_id: str, device_id: str, event: dict[str, Any]) -> None:
         metadata = dict(self.devices[lab_id][device_id])
         previous = metadata.get("last_event_timestamp")
@@ -500,6 +521,9 @@ class CentralStore:
             if type(part_count) is not int or type(part_index) is not int or not 1 <= part_count <= 100 or not 0 <= part_index < part_count:
                 raise ValueError("invalid snapshot pagination")
             devices = body["devices"]
+            pending_events = body.get("pending_historical_events")
+            if pending_events is not None and (type(pending_events) is not int or not 0 <= pending_events <= 100_000_000):
+                raise ValueError("invalid pending historical event count")
             if not isinstance(devices, list) or len(devices) > 50:
                 raise ValueError("invalid snapshot devices")
             if len(devices) == 0 and part_count != 1:
@@ -538,6 +562,8 @@ class CentralStore:
                     self.devices[lab_id][device_id] = metadata
                 lab = dict(self.labs[lab_id])
                 lab.update(last_node_heartbeat_at=received_at, last_snapshot_generated_at=body["generated_at"], last_snapshot_id=snapshot_id, software_version=body.get("software_version"))
+                if pending_events is not None:
+                    lab["pending_historical_events"] = pending_events
                 atomic_json(self._lab_dir(lab_id) / "laboratory.json", lab)
                 self.labs[lab_id] = lab
                 self.snapshot_complete[lab_id] = True
@@ -559,7 +585,9 @@ class CentralStore:
         with self.lock:
             result = dict(self.devices[lab_id][device_id])
             status = result.get("last_known_status", "UNKNOWN")
-            if not self.node_online(lab_id) or not self.snapshot_complete[lab_id] or result.get("last_snapshot_id") != self.labs[lab_id].get("last_snapshot_id"):
+            if result.get("retired_at"):
+                status = "RETIRED"
+            elif not self.node_online(lab_id) or not self.snapshot_complete[lab_id] or result.get("last_snapshot_id") != self.labs[lab_id].get("last_snapshot_id"):
                 status = "UNKNOWN"
             elif status == "ONLINE":
                 age = result.get("last_heartbeat_age_seconds")
@@ -569,6 +597,20 @@ class CentralStore:
             result["status"] = status
             result["event_count"] = len(self.events[lab_id][device_id])
             return result
+
+    def set_device_display_name(self, lab_id: str, device_id: str, display_name: str) -> dict[str, Any]:
+        device_id = valid_id(device_id)
+        value = display_name.strip()
+        if not value or len(value) > 255:
+            raise ValueError("display name must contain 1..255 characters")
+        with self.lock:
+            metadata = self.devices.get(lab_id, {}).get(device_id)
+            if not metadata:
+                raise ValueError("computer not found in this laboratory")
+            updated = {**metadata, "admin_display_name": value}
+            atomic_json(self._device_dir(lab_id, device_id) / "device.json", updated)
+            self.devices[lab_id][device_id] = updated
+            return dict(updated)
 
     def summary(self) -> dict[str, int]:
         with self.lock:

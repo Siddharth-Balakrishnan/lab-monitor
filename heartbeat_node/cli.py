@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import signal
 import secrets
 import logging
 import getpass
@@ -196,7 +197,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 key_file = config.get("tls_key_file")
                 if bool(cert_file) != bool(key_file):
                     raise ValueError("both TLS certificate and key must be configured")
-                uvicorn.run(create_app(args.data_dir), host=args.host, port=args.port, workers=1,
+                uvicorn.run(create_app(args.data_dir,
+                                       certificate_restart=lambda: os.kill(os.getpid(), signal.SIGTERM)),
+                            host=args.host, port=args.port, workers=1,
                             ssl_certfile=cert_file, ssl_keyfile=key_file)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
