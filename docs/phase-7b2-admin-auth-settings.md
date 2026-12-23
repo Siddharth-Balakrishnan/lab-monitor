@@ -49,4 +49,18 @@ The central endpoint serves the same configuration on both old and new origins d
 
 The Phase 7B.2 local verification created a protected backup at `~/.local/share/lab-monitor/pilot-backups/central-pre-7b2-20261223.tar.gz` before the actual legacy credential migration. It is outside the repository and mode 0600. The central volume remains `lab-monitor-pilot_central-data` and must not be deleted. No node volume was backed up, reset, or recreated.
 
-If only administrator authentication needs repair, keep the current central image and use the hidden `recover-admin` CLI while central is stopped; that is safer than restoring an old snapshot. To roll back the central application to checkpoint `6121f4b`, stop only the central service, build that checkpoint's central image in a detached temporary worktree, and restore only `credentials.json` from the backup (the pilot config and historical JSONL should remain current). Then recreate only central with the existing volume. Do not restore the whole archive over a live volume: it could overwrite events received after the backup. Keep the backup until the administrator has finished visual review and confirmed sign-in.
+If only administrator authentication needs repair, keep the current central image and use the hidden `recover-admin` CLI while central is stopped; that is safer than restoring an old snapshot. To roll back the central application to checkpoint `6121f4b`, use the following only while node credential registrations have not changed since the backup. It restores **only** `credentials.json`, leaving current `config.json` and JSONL history untouched, then rebuilds/recreates only central:
+
+```sh
+BACKUP=/home/s_b_yrrah/.local/share/lab-monitor/pilot-backups/central-pre-7b2-20261223.tar.gz
+docker compose -p lab-monitor-pilot -f infrastructure/compose.pilot.yaml stop central
+tar -xOzf "$BACKUP" ./credentials.json | docker run --rm -i --network none \
+  -v lab-monitor-pilot_central-data:/data \
+  --entrypoint python lab-monitor-central:pilot -c 'import json,os,sys,tempfile; raw=sys.stdin.buffer.read(); data=json.loads(raw); assert isinstance(data.get("admin_hash"),str); fd,path=tempfile.mkstemp(prefix=".credentials-rollback-",dir="/data"); f=os.fdopen(fd,"wb"); f.write(raw); f.flush(); os.fsync(f.fileno()); f.close(); os.chown(path,10002,10002); os.chmod(path,0o600); os.replace(path,"/data/credentials.json"); d=os.open("/data",os.O_RDONLY|os.O_DIRECTORY); os.fsync(d); os.close(d)'
+git worktree add --detach /tmp/lab-monitor-7b1 6121f4b
+docker build -t lab-monitor-central:pilot -f /tmp/lab-monitor-7b1/infrastructure/central.Dockerfile /tmp/lab-monitor-7b1
+docker compose -p lab-monitor-pilot -f infrastructure/compose.pilot.yaml up -d --no-deps --force-recreate central
+git worktree remove /tmp/lab-monitor-7b1
+```
+
+Do not restore the whole archive over a live volume: it could overwrite events received after the backup. Keep the backup until the administrator has finished visual review and confirmed sign-in.
