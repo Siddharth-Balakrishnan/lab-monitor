@@ -114,6 +114,32 @@ class NodeEnrollment:
         atomic_write(self.seed_path, secrets.token_bytes(32), mode=0o600)
         self._write_crl(key, certificate)
 
+    def discovery_document(self, laboratory_id: str) -> dict[str, Any]:
+        """Return minimal approved endpoint metadata for HTTPS-authenticated discovery."""
+        with self.store.lock:
+            lab = self.store.labs.get(laboratory_id)
+            current = self.certificates.get("labs", {}).get(laboratory_id, {})
+            if (not isinstance(lab, dict) or lab.get("retired_at")
+                    or lab.get("node_enrollment_state") != "enrolled"
+                    or not lab.get("node_id") or not lab.get("heartbeat_hostname")
+                    or current.get("node_id") != lab.get("node_id")):
+                raise ValueError("no active enrolled heartbeat node for this laboratory")
+            try:
+                root = x509.load_pem_x509_certificate(self.ca_cert_path.read_bytes())
+                expiry = datetime.fromisoformat(current["not_after"].replace("Z", "+00:00"))
+                serial = str(current["serial"])
+                hostname = validate_hostname(lab["heartbeat_hostname"])
+                if expiry <= _now() or serial in set(self.certificates.get("revoked_serials", [])):
+                    raise ValueError
+                if root.subject != root.issuer or not root.extensions.get_extension_for_class(x509.BasicConstraints).value.ca:
+                    raise ValueError
+            except (OSError, KeyError, TypeError, ValueError, x509.ExtensionNotFound):
+                raise ValueError("heartbeat trust information is expired or unavailable") from None
+            return {"schema_version": 1, "laboratory_id": laboratory_id,
+                    "heartbeat_node_url": f"https://{hostname}:8201",
+                    "tls_ca_pem": self.ca_cert_path.read_text(encoding="ascii"),
+                    "certificate_expires_at": _stamp(expiry)}
+
     def issue_code(self, lab_id: str, hostname: str, *, replace: bool = False,
                    acknowledge_unrecovered: bool = False) -> tuple[str, dict[str, Any]]:
         hostname = validate_hostname(hostname)

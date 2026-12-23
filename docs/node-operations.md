@@ -93,3 +93,9 @@ The node must run one worker per data directory. Parallel HTTP requests are seri
 ## Phase 5 connection diagnostics
 
 An enrolled agent can call `GET /api/v1/diagnostics/device/{device_id}` with its own bearer credential. This non-mutating endpoint reports the node's central forwarding status and pending event count without generating a heartbeat or historical event. The agent CLI `lab-monitor test --json` checks this endpoint; central outage is a warning for local installation. The node now persists the last successful central status snapshot time in `forwarding-state/state.json` so diagnostics can distinguish recent central contact from an old event acknowledgment.
+
+## Universal installer enrollment (development Linux scope)
+
+Use the Phase 7B.5 signed Linux bundle. The administrator first configures the heartbeat hostname and issues a short-lived heartbeat enrollment code in the central laboratory detail page. The operator selects **Install heartbeat node**, enters the central HTTPS origin and hostname, and supplies the code only at the hidden prompt. Device-agent enrollment is separate and uses a lab-scoped device code. Central discovery supplies the approved node URL and public CA over verified HTTPS; the installer validates node TLS before sending an agent code. Do not use `curl` output, mDNS results, or an arbitrary node certificate as a trust source.
+
+Native systemd activation, LAN access/firewall policy, reboot, renewal-supervisor and node replacement remain separately approved deployment validations.

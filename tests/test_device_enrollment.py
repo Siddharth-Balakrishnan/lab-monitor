@@ -212,6 +212,8 @@ def test_agent_enrollment_retries_lost_response_with_stable_identity_and_request
     calls = 0
     def handler(request):
         nonlocal calls
+        if request.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok"})
         body = json.loads(request.content)
         seen.append((body["device_id"], body["request_id"]))
         calls += 1
@@ -248,6 +250,55 @@ def test_missing_configured_ca_blocks_network_without_blocking_local_service_con
         transport.send_heartbeat("linux:test-session")
     assert not calls
     client.close()
+
+
+def test_central_discovery_requires_https_bound_lab_and_valid_ca():
+    from agent.enrollment import discover_heartbeat
+    now=datetime.now(timezone.utc)
+    key=ec.generate_private_key(ec.SECP256R1())
+    subject=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'isolated development root')])
+    root=(x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+          .serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(minutes=1))
+          .not_valid_after(now+timedelta(days=2)).add_extension(x509.BasicConstraints(ca=True,path_length=0),True)
+          .sign(key,hashes.SHA256()))
+    pem=root.public_bytes(serialization.Encoding.PEM).decode()
+    client=httpx.Client(transport=httpx.MockTransport(lambda request:httpx.Response(200,json={
+        'schema_version':1,'laboratory_id':'lab-rit','heartbeat_node_url':'https://node.lab.test:8201',
+        'tls_ca_pem':pem,'certificate_expires_at':(now+timedelta(days=3)).isoformat()})))
+    assert discover_heartbeat('https://central.lab.test','lab-rit',client=client)==('https://node.lab.test:8201',pem.encode())
+    with pytest.raises(ValueError): discover_heartbeat('http://central.lab.test','lab-rit',client=client)
+    with pytest.raises(ValueError): discover_heartbeat('https://central.lab.test','other-lab',client=httpx.Client(transport=httpx.MockTransport(lambda r:httpx.Response(200,json={'schema_version':1,'laboratory_id':'lab-rit','heartbeat_node_url':'https://node.lab.test:8201','tls_ca_pem':pem}))))
+    client.close()
+
+
+def test_stale_cached_crl_recovers_only_from_ca_authenticated_fresh_list(tmp_path, monkeypatch):
+    from agent.sync.http import HTTPTransport
+    now=datetime.now(timezone.utc)
+    key=ec.generate_private_key(ec.SECP256R1())
+    subject=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'CRL recovery root')])
+    ca=(x509.CertificateBuilder().subject_name(subject).issuer_name(subject).public_key(key.public_key())
+        .serial_number(x509.random_serial_number()).not_valid_before(now-timedelta(days=1))
+        .not_valid_after(now+timedelta(days=30)).add_extension(x509.BasicConstraints(ca=True,path_length=0),True)
+        .sign(key,hashes.SHA256()))
+    ca_path=tmp_path/'ca.pem'; ca_path.write_bytes(ca.public_bytes(serialization.Encoding.PEM))
+    stale=(x509.CertificateRevocationListBuilder().issuer_name(subject).last_update(now-timedelta(days=2))
+           .next_update(now-timedelta(days=1)).sign(key,hashes.SHA256()))
+    crl_path=tmp_path/'crl.pem'; crl_path.write_bytes(stale.public_bytes(serialization.Encoding.PEM))
+    fresh=(x509.CertificateRevocationListBuilder().issuer_name(subject).last_update(now-timedelta(minutes=1))
+           .next_update(now+timedelta(hours=2)).sign(key,hashes.SHA256()))
+    credential=tmp_path/'credential'; credential.write_text('token')
+    config=Config(device_id=str(uuid4()),laboratory_id='lab-rit',heartbeat_node_url='https://node.lab.test:8201',
+                  credential_file=str(credential),system_hostname='pc',tls_ca_file=str(ca_path),tls_crl_file=str(crl_path))
+    transport=HTTPTransport(config)
+    class Response:
+        content=fresh.public_bytes(serialization.Encoding.PEM)
+        def raise_for_status(self): pass
+    monkeypatch.setattr('agent.sync.http.httpx.get',lambda *args,**kwargs:Response())
+    transport.next_crl_refresh=0
+    transport._refresh_revocation_list()
+    assert b'BEGIN X509 CRL' in crl_path.read_bytes()
+    assert transport.next_crl_refresh > 0
+    transport.close()
 
 
 def _renewal_fixture(directory: Path, expires_in: timedelta) -> tuple[datetime, Path]:

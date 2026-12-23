@@ -131,6 +131,20 @@ def create_app(directory: Path, *, store: CentralStore | None = None,
             return
         raise HTTPException(400, "HTTPS is required for heartbeat enrollment")
 
+    @app.get("/api/v1/labs/{lab_id}/discovery")
+    def discover_heartbeat_node(request: Request, lab_id: str) -> Response:
+        """Public minimal discovery, authenticated by central HTTPS and rate limited."""
+        require_enrollment_tls(request)
+        enrollment_rate_limit(request)
+        if not LAB_ID.fullmatch(lab_id):
+            raise HTTPException(400, "invalid laboratory ID")
+        try:
+            document = enrollment.discovery_document(lab_id)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from None
+        return Response(content=json.dumps(document), media_type="application/json",
+                        headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"})
+
     @app.post("/api/v1/node-enrollment/redeem")
     async def redeem_node_enrollment(request: Request) -> dict[str, str]:
         require_enrollment_tls(request)

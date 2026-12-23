@@ -43,7 +43,8 @@ def parser() -> argparse.ArgumentParser:
     commands.add_parser("sync")
     enroll = commands.add_parser("enroll", help="enroll this computer with its assigned heartbeat node")
     enroll.add_argument("--lab", required=True)
-    enroll.add_argument("--node-url", required=True)
+    enroll.add_argument("--node-url", help="approved heartbeat URL; omit to discover through central HTTPS")
+    enroll.add_argument("--central-url", help="HTTPS central origin used for lab-scoped endpoint discovery")
     enroll.add_argument("--display-name")
     enroll.add_argument("--ca-bundle", type=Path, help="development/internal CA PEM used to verify the heartbeat node")
     service = commands.add_parser("service")
@@ -89,10 +90,25 @@ def execute(args: argparse.Namespace) -> int:
             run_service(directory)
         return 0
     if args.command == "enroll":
-        from agent.enrollment import enroll_device
+        from agent.enrollment import discover_heartbeat, enroll_device, prepare_device_identity
+        node_url, ca_bundle = args.node_url, args.ca_bundle
+        discovered_ca = None
+        if not node_url:
+            if not args.central_url:
+                raise ValueError("provide --central-url for authenticated heartbeat discovery")
+            node_url, discovered_ca = discover_heartbeat(args.central_url, args.lab)
+            ca_bundle = directory / "enrollment-ca-pending.pem"
+        device_id, _ = prepare_device_identity(directory, laboratory_id=args.lab, node_url=node_url)
+        if discovered_ca:
+            from agent.storage.files import atomic_write
+            atomic_write(ca_bundle, discovered_ca, mode=0o600)
+        print(f"Device UUID: {device_id}")
+        print(f"Heartbeat node: {node_url}")
         code = getpass.getpass("Single-use laboratory device enrollment code: ")
-        config = enroll_device(directory, laboratory_id=args.lab, node_url=args.node_url,
-                               code=code, display_name=args.display_name, ca_bundle=args.ca_bundle)
+        config = enroll_device(directory, laboratory_id=args.lab, node_url=node_url,
+                               code=code, display_name=args.display_name, ca_bundle=ca_bundle)
+        if args.central_url:
+            (directory / "enrollment-ca-pending.pem").unlink(missing_ok=True)
         print(f"Enrolled device {config.device_id} in {config.laboratory_id}")
         print("The heartbeat node verified the new device credential. No token was displayed.")
         state = read_json(directory / "enrollment-state.json", {})

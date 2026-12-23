@@ -119,17 +119,44 @@ def test_signed_curl_to_sh_bootstrap_fixture(tmp_path: Path):
     stable={'schema_version':1,'version':'0.5.1','manifest_url':base+'/releases/0.5.1/manifest.json','manifest_signature_url':base+'/releases/0.5.1/release-signature'}
     (tmp_path/'releases'/'stable.json').write_text(json.dumps(stable)); sign(tmp_path/'releases'/'stable.json',private,tmp_path/'releases'/'stable.json.sig')
     (tmp_path/'install.sh').write_bytes((ROOT/'distribution/install.sh').read_bytes())
-    env=dict(os.environ,LAB_MONITOR_BASE_URL=base,LAB_MONITOR_TRUSTED_KEY_FILE=str(public),LAB_MONITOR_PYTHON=os.sys.executable,LAB_MONITOR_UNATTENDED='1')
+    env=dict(os.environ,LAB_MONITOR_BASE_URL=base,LAB_MONITOR_TRUSTED_KEY_FILE=str(public),LAB_MONITOR_UNATTENDED='1')
     try:
         command=f'curl -fsSL {base}/install.sh | sh'
         ok=subprocess.run(['sh','-c',command],env=env,text=True,capture_output=True,timeout=30)
         assert ok.returncode==0,ok.stderr
         assert 'VERIFIED_FIXTURE_LAUNCHED' in ok.stdout
+        assert 'Python 3.12 is required before installation' not in ok.stderr
         (release/'release-signature').write_bytes(b'invalid')
         bad=subprocess.run(['sh','-c',command],env=env,text=True,capture_output=True,timeout=30)
         assert bad.returncode!=0 and 'signature' in bad.stderr.lower()
     finally:
         server.shutdown(); server.server_close()
+
+
+def test_dashboard_known_time_segments_are_nonshrinking_and_theme_colored():
+    css=(ROOT/'central_server/dashboard_assets/static/dashboard.css').read_text()
+    assert '.known-time-bar>.known-time-on,.known-time-bar>.known-time-off{display:block;flex:0 0 auto;min-width:0;height:100%}' in css
+    assert '.known-time-bar>.known-time-on{background-color:var(--power-on)}' in css
+    assert '.known-time-bar>.known-time-off{background-color:var(--power-off)}' in css
+
+
+def test_unattended_enrollment_requires_private_code_file_and_never_echoes(tmp_path):
+    from installer.cli import _read_code_file
+    code=tmp_path/'code'; code.write_text('c'*48); code.chmod(0o600)
+    path,value=_read_code_file(str(code))
+    assert path==code and value=='c'*48
+    code.chmod(0o644)
+    with pytest.raises(ValueError,match='private file') as error:
+        _read_code_file(str(code))
+    assert 'c'*48 not in str(error.value)
+
+
+def test_upgrade_mode_does_not_require_readable_service_owned_credential(tmp_path):
+    from installer.core import Plan, install
+    bundle=tmp_path/'bundle'; bundle.mkdir()
+    plan=Plan('0.6.7','','','','','',tmp_path/'unreadable-credential',bundle,upgrade=True)
+    install(plan,upgrade=True,dry_run=True)
+    assert not (tmp_path/'unreadable-credential').exists()
 
 
 def test_unattended_offline_dry_run_and_redaction(tmp_path: Path, monkeypatch, capsys):
@@ -201,7 +228,10 @@ def test_linux_installer_forwards_uuid_and_checks_runtime_before_service():
     assert 'RUNTIME_CHECK="$SCRIPT_DIR/runtime/bin/python3.12"' in text
     assert 'RUNTIME=/opt/lab-monitor/runtime/bin/python3.12' in text
     assert 'runuser -u lab-monitor -- "$RUNTIME"' in text
-    assert 'venv --clear' in text
+    assert 'versions/.build-' in text and 'mv -Tf "$NEXT_LINK" /opt/lab-monitor/venv' in text
+    assert 'restoring previous application version' in text
+    assert 'Validating existing machine configuration without changing identity' in text
+    assert 'if [[ $UPGRADE == false && -n $CA_BUNDLE ]]' in text
     assert 'Validating application as service account' in text
 
 

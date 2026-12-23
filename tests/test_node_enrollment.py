@@ -106,6 +106,21 @@ def test_enrollment_rejects_replay_wrong_lab_expired_and_revoked(tmp_path):
         service.redeem("rit-virtusa", revoked, str(uuid4()), make_csr("revoked.rit.local")[0], str(uuid4()))
 
 
+def test_trusted_discovery_returns_only_active_lab_endpoint_and_public_ca(tmp_path):
+    store, service, app=setup(tmp_path)
+    code,_=code_for(service)
+    csr,_=make_csr()
+    enrolled=service.redeem('rit-virtusa',code,str(uuid4()),csr,str(uuid4()))
+    response=TestClient(app).get('/api/v1/labs/rit-virtusa/discovery')
+    assert response.status_code==200
+    assert response.headers['cache-control'].startswith('no-store')
+    payload=response.json()
+    assert payload['heartbeat_node_url']=='https://virtusa-12.local:8201'
+    assert set(payload)=={'schema_version','laboratory_id','heartbeat_node_url','tls_ca_pem','certificate_expires_at'}
+    assert enrolled['node_credential'] not in response.text
+    assert 'devices' not in response.text
+
+
 @pytest.mark.parametrize("factory,match", [
     (lambda: ("not a CSR", None), "malformed CSR"),
     (lambda: make_csr("other.local"), "common name"),

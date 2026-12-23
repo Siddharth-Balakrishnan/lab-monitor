@@ -118,6 +118,8 @@ def configure_central(directory: Path, url: str, credential_file: Path, *, allow
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="lab-monitor-node")
+    from agent import __version__
+    parser.add_argument("--version", action="version", version=f"lab-monitor-node {__version__}")
     parser.add_argument("--data-dir", type=Path, default=Path(os.environ.get("LAB_MONITOR_NODE_DATA_DIR", "./node-data")))
     commands = parser.add_subparsers(dest="command", required=True)
     init = commands.add_parser("init")

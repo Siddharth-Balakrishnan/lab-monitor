@@ -83,21 +83,22 @@ def connection_checks(plan: Plan, *, scratch: Path) -> list[Check]:
     return diagnose(scratch, config=config)
 
 
-def install(plan: Plan, *, unattended: bool = False, progress: Callable[[str], None] = lambda _: None, dry_run: bool = False) -> None:
-    if not plan.credential_file.is_file():
+def install(plan: Plan, *, unattended: bool = False, progress: Callable[[str], None] = lambda _: None, dry_run: bool = False, upgrade: bool = False) -> None:
+    if not upgrade and not plan.credential_file.is_file():
         raise ValueError('credential file missing')
     if dry_run:
         progress('Dry run: no system changes made')
         return
-    command = [str(plan.bundle / 'system-install.sh'), '--unattended']
+    command = [str(plan.bundle / 'system-install.sh'), '--upgrade' if upgrade else '--unattended']
     env = dict(os.environ, LAB_MONITOR_LAB_ID=plan.laboratory_id, LAB_MONITOR_NODE_URL=plan.heartbeat_node_url,
                LAB_MONITOR_DISPLAY_NAME=plan.display_name, LAB_MONITOR_CREDENTIAL_SOURCE=str(plan.credential_file),
                LAB_MONITOR_DEVICE_ID=plan.device_id,
+               LAB_MONITOR_VERSION=plan.version,
                LAB_MONITOR_WHEELHOUSE=str(plan.bundle / 'wheelhouse'), LAB_MONITOR_PACKAGE_WHEEL=f'lab-monitor[{"linux" if plan.system == "Linux" else "installer"}]=={plan.version}')
     if plan.ca_bundle:
         env['LAB_MONITOR_CA_BUNDLE'] = str(plan.ca_bundle)
     if os.geteuid() != 0:
-        command = ['sudo', '--preserve-env=LAB_MONITOR_LAB_ID,LAB_MONITOR_NODE_URL,LAB_MONITOR_DISPLAY_NAME,LAB_MONITOR_DEVICE_ID,LAB_MONITOR_CREDENTIAL_SOURCE,LAB_MONITOR_CA_BUNDLE,LAB_MONITOR_WHEELHOUSE,LAB_MONITOR_PACKAGE_WHEEL', *command]
+        command = ['sudo', '--preserve-env=LAB_MONITOR_LAB_ID,LAB_MONITOR_NODE_URL,LAB_MONITOR_DISPLAY_NAME,LAB_MONITOR_DEVICE_ID,LAB_MONITOR_VERSION,LAB_MONITOR_CREDENTIAL_SOURCE,LAB_MONITOR_CA_BUNDLE,LAB_MONITOR_WHEELHOUSE,LAB_MONITOR_PACKAGE_WHEEL', *command]
     progress('Installing application and native service')
     with subprocess.Popen(command, env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
         assert process.stdout is not None
@@ -114,4 +115,41 @@ def uninstall(bundle: Path, *, dry_run: bool = False) -> None:
     if dry_run: return
     command = [str(bundle / 'system-uninstall.sh')]
     if os.geteuid() != 0: command.insert(0, 'sudo')
+    subprocess.run(command, check=True)
+
+
+def install_node(bundle: Path, stage: Path | None = None, *, version: str,
+                 progress: Callable[[str], None] = lambda _: None,
+                 dry_run: bool = False) -> None:
+    """Install or upgrade the separately owned native Linux heartbeat service."""
+    if platform.system() != 'Linux':
+        raise ValueError('native heartbeat installation is currently prepared only for Linux')
+    if dry_run:
+        progress('Dry run: no system changes made')
+        return
+    script = bundle / 'install-node.sh'
+    if not script.is_file():
+        raise ValueError('verified bundle does not contain the Linux heartbeat installer')
+    env = dict(os.environ, LAB_MONITOR_WHEELHOUSE=str(bundle / 'wheelhouse'),
+               LAB_MONITOR_VERSION=version)
+    if stage is not None:
+        env['LAB_MONITOR_NODE_STAGE_DIR'] = str(stage)
+    command = [str(script)]
+    if os.geteuid() != 0:
+        command = ['sudo', '--preserve-env=LAB_MONITOR_WHEELHOUSE,LAB_MONITOR_VERSION,LAB_MONITOR_NODE_STAGE_DIR', *command]
+    progress('Installing independent heartbeat node service')
+    result = subprocess.run(command, env=env, check=False)
+    if result.returncode:
+        raise RuntimeError('heartbeat node installation failed; persistent node data was retained')
+
+
+def uninstall_node(bundle: Path, *, dry_run: bool = False) -> None:
+    if platform.system() != 'Linux':
+        raise ValueError('native heartbeat removal is currently prepared only for Linux')
+    if dry_run:
+        return
+    script = bundle / 'uninstall-node.sh'
+    command = [str(script)]
+    if os.geteuid() != 0:
+        command.insert(0, 'sudo')
     subprocess.run(command, check=True)

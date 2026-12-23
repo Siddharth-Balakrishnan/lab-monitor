@@ -13,9 +13,10 @@ from uuid import uuid4
 
 import httpx
 from cryptography import x509
+from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
-from cryptography.x509.oid import NameOID
+from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 
 from agent.storage.files import atomic_json, atomic_write, ensure_directory, read_json
 from central_server.network_settings import validate_origin
@@ -87,8 +88,9 @@ def enroll_node(data_dir: Path, *, central_url: str, laboratory_id: str,
             transport.close()
     if payload.get("laboratory_id") != laboratory_id or payload.get("node_id") != node_id:
         raise ValueError("central enrollment response identity mismatch")
-    _validate_issued_certificate(payload["certificate_pem"], payload["ca_certificate_pem"], hostname.lower())
     pki = data_dir / "pki"
+    node_key = serialization.load_pem_private_key((pki / "node-key.pem").read_bytes(), password=None)
+    _validate_issued_certificate(payload["certificate_pem"], payload["ca_certificate_pem"], hostname.lower(), key=node_key)
     central_credential = pki / "central-credential"
     atomic_write(central_credential, (payload["node_credential"] + "\n").encode(), mode=0o600)
     version_dir = pki / "versions" / payload["certificate_serial"]
@@ -179,7 +181,11 @@ def _validate_issued_certificate(certificate_pem: str, ca_pem: str, hostname: st
         certificate = x509.load_pem_x509_certificate(certificate_pem.encode("ascii"))
         ca = x509.load_pem_x509_certificate(ca_pem.encode("ascii"))
         now = datetime.now(timezone.utc)
-        if certificate.issuer != ca.subject or certificate.not_valid_before_utc > now + timedelta(minutes=5) or certificate.not_valid_after_utc <= now:
+        if (ca.subject != ca.issuer or ca.not_valid_before_utc > now + timedelta(minutes=5)
+                or ca.not_valid_after_utc <= now
+                or not ca.extensions.get_extension_for_class(x509.BasicConstraints).value.ca
+                or certificate.issuer != ca.subject or certificate.not_valid_before_utc > now + timedelta(minutes=5)
+                or certificate.not_valid_after_utc <= now):
             raise ValueError("issued certificate is not currently valid under the configured CA")
         names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
         if names != [hostname]:
@@ -187,11 +193,18 @@ def _validate_issued_certificate(certificate_pem: str, ca_pem: str, hostname: st
         constraints = certificate.extensions.get_extension_for_class(x509.BasicConstraints).value
         if constraints.ca:
             raise ValueError("server certificate unexpectedly has CA capability")
+        allowed={x509.ExtensionOID.BASIC_CONSTRAINTS,x509.ExtensionOID.SUBJECT_ALTERNATIVE_NAME,x509.ExtensionOID.EXTENDED_KEY_USAGE}
+        if {extension.oid for extension in certificate.extensions} != allowed:
+            raise ValueError("server certificate contains unexpected extensions")
+        usages=certificate.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        if list(usages) != [ExtendedKeyUsageOID.SERVER_AUTH]:
+            raise ValueError("server certificate has an unexpected key purpose")
         if key is not None and certificate.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo) != key.public_key().public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo):
             raise ValueError("issued certificate does not match the locally generated key")
         ca.public_key().verify(certificate.signature, certificate.tbs_certificate_bytes,
                                ec.ECDSA(certificate.signature_hash_algorithm))
-    except (ValueError, TypeError, x509.ExtensionNotFound) as exc:
+        ca.public_key().verify(ca.signature, ca.tbs_certificate_bytes, ec.ECDSA(ca.signature_hash_algorithm))
+    except (ValueError, TypeError, x509.ExtensionNotFound, InvalidSignature) as exc:
         raise ValueError("central returned an invalid node certificate") from exc
 
 

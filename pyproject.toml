@@ -1,6 +1,6 @@
 [project]
 name = "lab-monitor"
-version = "0.6.3"
+version = "0.6.8"
 description = "File-based laboratory computer monitoring system (Phase 0 foundation)"
 requires-python = ">=3.12"
 dependencies = ["psutil", "httpx>=0.27,<1", "cryptography>=44,<47"]

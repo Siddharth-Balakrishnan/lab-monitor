@@ -354,7 +354,7 @@ wheels = [
 
 [[package]]
 name = "lab-monitor"
-version = "0.6.3"
+version = "0.6.8"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },

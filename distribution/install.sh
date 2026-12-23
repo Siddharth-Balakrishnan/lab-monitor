@@ -1,21 +1,16 @@
 #!/bin/sh
-# POSIX bootstrap. Production deployment must pin its Ed25519 public key.
+# POSIX bootstrap: no Python runtime is needed until a signed bundle is verified.
 set -eu
 BASE=${LAB_MONITOR_BASE_URL:-https://lab.cai-server.site}
 KEY=${LAB_MONITOR_TRUSTED_KEY_FILE:-}
 case "$(uname -s):$(uname -m)" in
   Linux:x86_64|Linux:amd64) PLATFORM=linux; SUFFIX=linux-x64 ;;
-  Darwin:x86_64) PLATFORM=macos; SUFFIX=macos-intel ;;
+  Darwin:x86_64|Darwin:arm64) echo 'macOS artifacts are not release-ready; refusing installation.' >&2; exit 2 ;;
   *) echo 'Unsupported operating system or CPU architecture.' >&2; exit 2 ;;
 esac
 command -v curl >/dev/null 2>&1 || { echo 'curl is required' >&2; exit 2; }
 command -v openssl >/dev/null 2>&1 || { echo 'OpenSSL is required' >&2; exit 2; }
-if [ "$PLATFORM" = macos ]; then
-  openssl version | grep '^OpenSSL 3\.' >/dev/null 2>&1 || { echo 'Intel macOS bootstrap requires trusted OpenSSL 3 with Ed25519 support; Apple system LibreSSL is insufficient.' >&2; exit 2; }
-fi
-PYTHON=${LAB_MONITOR_PYTHON:-python3.12}
-command -v "$PYTHON" >/dev/null 2>&1 || { echo 'Python 3.12 is required before installation.' >&2; exit 2; }
-"$PYTHON" -c 'import sys; sys.exit(sys.version_info[:2] != (3,12))' || { echo 'The bundle requires Python 3.12.' >&2; exit 2; }
+openssl version | grep '^OpenSSL 3\.' >/dev/null 2>&1 || { echo 'A trusted OpenSSL 3 installation with Ed25519 support is required for bootstrap verification.' >&2; exit 2; }
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/lab-monitor-bootstrap.XXXXXXXX")
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 if [ -z "$KEY" ]; then
@@ -32,52 +27,34 @@ verify() { openssl pkeyutl -verify -rawin -pubin -inkey "$KEY" -in "$1" -sigfile
 fetch "$BASE/releases/stable.json" "$TMP/stable.json"
 fetch "$BASE/releases/stable.json.sig" "$TMP/stable.json.sig"
 verify "$TMP/stable.json" "$TMP/stable.json.sig"
-MANIFEST_URL=$("$PYTHON" -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["schema_version"]==1; print(d["manifest_url"])' "$TMP/stable.json")
-SIGNATURE_URL=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_signature_url"])' "$TMP/stable.json")
+VERSION=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([0-9][0-9.]*\)".*/\1/p' "$TMP/stable.json")
+MANIFEST_URL=$(sed -n 's/.*"manifest_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/stable.json")
+SIGNATURE_URL=$(sed -n 's/.*"manifest_signature_url"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TMP/stable.json")
+case "$VERSION" in ''|*[!0-9.]* ) echo 'Malformed stable manifest version.' >&2; exit 3 ;; esac
+case "$MANIFEST_URL:$SIGNATURE_URL" in "$BASE/releases/$VERSION/manifest.json:$BASE/releases/$VERSION/release-signature") ;; *) echo 'Stable manifest points outside its immutable release directory.' >&2; exit 3 ;; esac
 fetch "$MANIFEST_URL" "$TMP/manifest.json"
 fetch "$SIGNATURE_URL" "$TMP/release-signature"
 verify "$TMP/manifest.json" "$TMP/release-signature"
-"$PYTHON" - "$TMP/manifest.json" "$TMP/artifact-info" "$PLATFORM" "$SUFFIX" <<'PY'
-import json, sys
-from urllib.parse import urlparse
-m=json.load(open(sys.argv[1]))
-assert m.get('schema_version') == 1
-matches=[a for a in m['artifacts'] if a['os']==sys.argv[3] and a['architecture']=='x86_64']
-if len(matches)!=1:
- raise SystemExit('No approved release artifact for this platform')
-item=matches[0]
-assert item['name'].startswith('lab-monitor-') and item['name'].endswith('-'+sys.argv[4]+'.tar.gz')
-parsed=urlparse(item['url'])
-assert parsed.scheme=='https' or (parsed.scheme=='http' and parsed.hostname in ('127.0.0.1','localhost','::1'))
-open(sys.argv[2],'w').write('\n'.join((item['url'],item['name'],item['sha256'],str(item['size']))))
-PY
-ARTIFACT_URL=$(sed -n '1p' "$TMP/artifact-info")
-ARTIFACT_NAME=$(sed -n '2p' "$TMP/artifact-info")
-ARTIFACT_SHA=$(sed -n '3p' "$TMP/artifact-info")
-ARTIFACT_SIZE=$(sed -n '4p' "$TMP/artifact-info")
+grep -Eq '"schema_version"[[:space:]]*:[[:space:]]*1' "$TMP/manifest.json" || { echo 'Unsupported signed manifest schema.' >&2; exit 3; }
+grep -Eq '"version"[[:space:]]*:[[:space:]]*"'"$VERSION"'"' "$TMP/manifest.json" || { echo 'Stable and release manifest versions differ.' >&2; exit 3; }
+ARTIFACT_NAME="lab-monitor-$VERSION-linux-x64.tar.gz"
+ARTIFACT_URL="$BASE/releases/$VERSION/$ARTIFACT_NAME"
+ARTIFACT_LINE=$(grep -F "$ARTIFACT_NAME" "$TMP/manifest.json" | grep -F '"os"' | grep -F '"architecture"' || true)
+printf '%s\n' "$ARTIFACT_LINE" | grep -q 'linux' && printf '%s\n' "$ARTIFACT_LINE" | grep -q 'x86_64' || { echo 'Signed artifact platform does not match this computer.' >&2; exit 3; }
+ARTIFACT_SHA=$(printf '%s\n' "$ARTIFACT_LINE" | sed -n 's/.*"sha256"[[:space:]]*:[[:space:]]*"\([a-f0-9]\{64\}\)".*/\1/p')
+ARTIFACT_SIZE=$(printf '%s\n' "$ARTIFACT_LINE" | sed -n 's/.*"size"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p')
+[ -n "$ARTIFACT_SHA" ] && [ -n "$ARTIFACT_SIZE" ] || { echo 'Signed manifest has no matching Linux x64 artifact.' >&2; exit 3; }
 fetch "$ARTIFACT_URL" "$TMP/$ARTIFACT_NAME"
-"$PYTHON" - "$TMP/$ARTIFACT_NAME" "$ARTIFACT_SHA" "$ARTIFACT_SIZE" <<'PY'
-import hashlib,os,sys
-p,expected,size=sys.argv[1:]
-if os.path.getsize(p)!=int(size) or hashlib.file_digest(open(p,'rb'),'sha256').hexdigest()!=expected:
- raise SystemExit('Release archive integrity failed')
-PY
-"$PYTHON" - "$TMP/$ARTIFACT_NAME" "$TMP" <<'PY'
-import sys
-from pathlib import Path
-import tarfile
-with tarfile.open(sys.argv[1],'r:gz') as tar:
- for item in tar.getmembers():
-  p=Path(item.name)
-  if p.is_absolute() or '..' in p.parts or item.issym() or item.islnk() or item.isdev():
-   raise SystemExit('Unsafe archive member')
- tar.extractall(sys.argv[2],filter='data')
-PY
-VERSION=$("$PYTHON" -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$TMP/manifest.json")
+ACTUAL_SIZE=$(wc -c < "$TMP/$ARTIFACT_NAME" | tr -d ' ')
+ACTUAL_SHA=$(openssl dgst -sha256 "$TMP/$ARTIFACT_NAME" | sed 's/^.*= //')
+[ "$ACTUAL_SIZE" = "$ARTIFACT_SIZE" ] && [ "$ACTUAL_SHA" = "$ARTIFACT_SHA" ] || { echo 'Release archive integrity failed.' >&2; exit 3; }
+tar -tzf "$TMP/$ARTIFACT_NAME" | awk 'BEGIN{ok=1} /^\// || /(^|\/)\.\.($|\/)/ {ok=0} END{exit !ok}' || { echo 'Unsafe archive path.' >&2; exit 3; }
+tar -tvzf "$TMP/$ARTIFACT_NAME" | awk 'BEGIN{ok=1} /^[lhcbp]/ {ok=0} END{exit !ok}' || { echo 'Archive contains unsupported links or special files.' >&2; exit 3; }
+tar -xzf "$TMP/$ARTIFACT_NAME" -C "$TMP"
 BUNDLE="$TMP/lab-monitor-$VERSION"
 [ -f "$BUNDLE/install.sh" ] || { echo 'Verified archive lacks installer.' >&2; exit 3; }
 if [ "${LAB_MONITOR_UNATTENDED:-0}" != 1 ]; then
   [ -r /dev/tty ] || { echo 'Interactive installation requires a controlling terminal.' >&2; exit 2; }
-  exec </dev/tty
+  </dev/tty
 fi
 sh "$BUNDLE/install.sh" "$BUNDLE"

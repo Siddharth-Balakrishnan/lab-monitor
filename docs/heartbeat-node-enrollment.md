@@ -75,7 +75,7 @@ sudo -u lab-monitor lab-monitor-node --data-dir /var/lib/lab-monitor-node renew-
 sudo systemctl start lab-monitor-node.service
 ```
 
-The renewal command uses the existing node bearer and a new local key/CSR; the previous key remains on disk and its certificate serial is added to the central CRL. It stores new versioned files first and atomically updates the active file paths. If the command is interrupted, rerun it; a persisted local CSR and central fingerprint make exact retries return the same certificate. The current user agent is not yet wired to install CA roots automatically; signed universal installer trust delivery remains Phase 7B.5. During development, a monitored agent requires the root CA through its existing `--ca-bundle` option.
+The renewal command uses the existing node bearer and a new local key/CSR; the previous key remains on disk and its certificate serial is added to the central CRL. It stores new versioned files first and atomically updates the active file paths. If the command is interrupted, rerun it; a persisted local CSR and central fingerprint make exact retries return the same certificate. The Phase 7B.5 Linux installer obtains the public CA from the minimal central HTTPS discovery response and validates the node endpoint before code redemption; direct development CLI use still accepts an explicit `--ca-bundle` path.
 
 ## Device enrollment and lifecycle (Phase 7B.4)
 
@@ -159,3 +159,13 @@ The node can be configured with an explicit hostname override in enrollment. If 
 - CRL enforcement is active only for newly enrolled agents carrying `tls_crl_file`; legacy CA-only configurations are backward compatible and do not gain revocation checks automatically. Disconnected clients cannot receive immediate revocation.
 - The node TLS service uses Uvicorn cert/key options and renewal logic requests a supervisor restart. Native systemd lifecycle, TLS handshake from another machine, host interface binding, Docker host networking, Avahi, IPv6, automatic signed-installer CA trust, Windows/macOS heartbeat modes, and production CA custody remain unvalidated.
 - Phase 7B.5 owns universal bootstrap/install-mode integration and automatic trust distribution. No unsupported Windows/macOS heartbeat artifact is advertised.
+
+## Phase 7B.5 discovery and native installer integration
+
+The Linux development installer discovers the selected laboratory's node from central HTTPS at `/api/v1/labs/{lab_id}/discovery`. The response is non-cacheable and contains only the lab ID, administrator-approved heartbeat URL, public CA, and certificate expiry. It contains no node credential or machine inventory. The client authenticates central with system trust, then requires a CA-verified HTTPS `/health` response from the exact approved node before transmitting the one-time device code. This prevents mDNS advertisements from acting as trust anchors.
+
+For heartbeat mode, the node code is entered at a hidden terminal prompt. The node UUID is stable in node data, and an EC P-256 private key/CSR is generated locally; central authorizes the lab hostname and returns the leaf certificate, chain and unique central credential. The development Linux systemd unit is `lab-monitor-node.service`, its data directory is `/var/lib/lab-monitor-node`, and the agent remains an independent service/data owner. Combined installation installs the node first and leaves it working if agent setup must be resumed.
+
+Systemd restarts the native node process after the existing renewal worker requests restart. Renewal writes a new versioned key/certificate, validates the pair, persists its config pointer, and retains prior files. Central revokes the old certificate at issuance, so there can be a short listener restart/CRL propagation window; a disconnected client cannot learn a new revocation immediately. Agent recovery fetches a fresh signed CRL over CA-verified TLS, validates its signature and freshness, then rebuilds the enforcing HTTP client. It never disables TLS verification. A valid still-fresh cached CRL is used during bounded transient outages; stale/invalid CRL plus unavailable refresh blocks network I/O while local event collection continues.
+
+The bundle only supports Linux x86_64 as a development artifact. Windows native service mode and macOS arm64/x64 remain unavailable in the universal installer. No node service was installed in this phase.
