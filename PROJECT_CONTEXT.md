@@ -1,6 +1,6 @@
 # Project context
 
-Status: Phases 7B.1–7B.5 are integrated into `main`; the final main merge is recorded in the integration audit below. Phase 7B.5 is development-complete: Linux x86_64 portable tests and a signed development bundle passed; native service installation and lifecycle validation remain outstanding. Windows and both macOS architectures are not release-ready. Phase 7B.6 is not started. No CAI deployment or production release is authorized by this status. Preserve genuine Ubuntu pilot history and all node volumes.
+Status: Phases 7B.1–7B.5 are integrated into `main`; final merge commit is `f2fd028963526b4601b3c3ac949c71ae615789d2`. Phase 7B.5 is development-complete: Linux x86_64 portable tests and a signed development bundle passed; native service installation and lifecycle validation remain outstanding. Windows and both macOS architectures are not release-ready. Phase 7B.6 is not started. No CAI deployment or production release is authorized by this status. Preserve genuine Ubuntu pilot history and all node volumes.
 
 ## Phase 6 checkpoint
 
@@ -246,3 +246,4 @@ Phase 6 portable implementation is accepted. Native validation and release gates
 - CI at the 7B.5 source checkpoint passed `tests` and `macOS Intel portable tests`. This does not establish native Windows/macOS service or power behavior.
 - Source-tree inspection found no internal LAN IP literals or PEM/private-key markers, and no tracked config/event/credential files. A dedicated gitleaks/trufflehog binary was unavailable; no published-history rewriting was attempted. Development signing assets remain outside the repository. Existing tracked docs include planned deployment domains, which are user-approved public origins; no credentials were found in the searched source tree.
 - The local dashboard remains healthy and loopback-only at `http://127.0.0.1:8100`; central persistent storage and three node containers were preserved. Browser automation could not be established, so visual route/theme verification remains for user review.
+- Final main merge: `f2fd028963526b4601b3c3ac949c71ae615789d2`, created from the validated `integration/phase-7b5-main` branch after confirming `origin/main` had no concurrent changes. No merge conflict occurred. The local recovery ref remains `recovery/main-before-phase-7b5-integration` at the original `fb849dafda267cba823afc1dc1292b1928d6f6b0` tip.
