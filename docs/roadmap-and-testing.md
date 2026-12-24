@@ -1,6 +1,6 @@
 # Development roadmap and validation strategy
 
-The phases below are sequential delivery gates. Phases 0 through 6 portable implementation and Phase 7B.1–7B.5 development are integrated into `main`. Native validation and deployment remain separate gates. Phase 7B.6A is authorized for manual deployment preparation and isolated validation; it does not authorize CAI deployment, live infrastructure changes, production keys, or native installation. Every gate reports changed files, executed tests and results, limitations, approval decisions, and recommended next steps.
+The phases below are sequential delivery gates. Phases 0 through 6 portable implementation and Phase 7B.1–7B.6A.1 development are integrated into `main`. Native validation and deployment remain separate gates. The operator reports CAI central deployed from `7c1af1d`; this integration does not change the live deployment. Further CAI upgrades, laboratory installation, production keys and native service tests require separate approval. Every gate reports changed files, executed tests and results, limitations, approval decisions, and recommended next steps.
 
 ## Phase 0 — foundation (complete)
 
