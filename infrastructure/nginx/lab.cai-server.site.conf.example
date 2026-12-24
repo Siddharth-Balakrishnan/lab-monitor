@@ -4,7 +4,7 @@ server {
     server_name lab.cai-server.site;
     ssl_certificate /etc/letsencrypt/live/lab.cai-server.site/fullchain.pem;
     ssl_certificate_key /etc/letsencrypt/live/lab.cai-server.site/privkey.pem;
-    root /srv/lab-monitor/distribution;
+    root /srv/apps/lab-monitor-public;
     autoindex off;
     add_header X-Content-Type-Options nosniff always;
     location = /install.sh { try_files /install.sh =404; default_type text/plain; }

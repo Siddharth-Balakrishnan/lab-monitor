@@ -143,6 +143,12 @@ class NodeCentralWorker:
         self.crl_delay = 2.0
         self.logger = logging.getLogger("lab_monitor.node.forwarding")
 
+    def _record_failure(self, stage: str, exc: Exception) -> None:
+        try:
+            self.state.mark_failure(stage, type(exc).__name__)
+        except OSError:
+            self.logger.error("central %s failure state could not be persisted", stage)
+
     def _migration_state(self) -> dict[str, Any]:
         return read_json(self.store.directory / "forwarding-state" / "domain-migration.json",
                          {"schema_version": 1, "migration_id": None, "state": "idle"})
@@ -225,10 +231,12 @@ class NodeCentralWorker:
             if now >= self.next_migration and callable(getattr(self.forwarder, "migration", None)):
                 try:
                     self._process_migration()
+                    self.state.mark_success("migration")
                     self.migration_delay = 2.0
                     self.next_migration = now + self.migration_interval
                 except Exception as exc:
                     self.logger.warning("central domain migration failed: %s", type(exc).__name__)
+                    self._record_failure("migration", exc)
                     migration_state = self._migration_state()
                     previous_url = migration_state.get("previous_url")
                     if isinstance(previous_url, str) and previous_url and hasattr(self.forwarder, "url"):
@@ -244,6 +252,7 @@ class NodeCentralWorker:
                     self.next_status = now + self.status_interval
                 except Exception as exc:
                     self.logger.warning("central status sync failed: %s", type(exc).__name__)
+                    self._record_failure("status", exc)
                     self.next_status = now + self.status_delay * (1 + 0.2 * self.jitter())
                     self.status_delay = min(60, self.status_delay * 2)
             if now >= self.next_enrollment_sync and callable(getattr(self.forwarder, "commit_device_enrollment", None)):
@@ -259,10 +268,12 @@ class NodeCentralWorker:
                     for device_id, token_hash in self.store.pending_credential_acks().items():
                         self.forwarder.confirm_device_credential(self.store.lab_id, device_id, token_hash)
                         self.store.clear_credential_ack(device_id, token_hash)
+                    self.state.mark_success("enrollment")
                     self.enrollment_delay = 2.0
                     self.next_enrollment_sync = now + min(30.0, float(self.status_interval))
                 except Exception as exc:
                     self.logger.warning("central device enrollment acknowledgment failed: %s", type(exc).__name__)
+                    self._record_failure("enrollment", exc)
                     self.next_enrollment_sync = now + self.enrollment_delay * (1 + 0.2 * self.jitter())
                     self.enrollment_delay = min(60.0, self.enrollment_delay * 2)
             if now >= self.next_crl and callable(getattr(self.forwarder, "fetch_crl", None)):
@@ -272,10 +283,12 @@ class NodeCentralWorker:
                         from shared.revocation import persist_crl
                         persist_crl(Path(ca_path), self.store.directory / "pki" / "crl.pem",
                                     self.forwarder.fetch_crl())
+                    self.state.mark_success("crl")
                     self.crl_delay = 2.0
                     self.next_crl = now + 300.0
                 except Exception as exc:
                     self.logger.warning("central CRL refresh failed: %s", type(exc).__name__)
+                    self._record_failure("crl", exc)
                     self.next_crl = now + self.crl_delay * (1 + 0.2 * self.jitter())
                     self.crl_delay = min(300.0, self.crl_delay * 2)
             if now >= self.next_events:
@@ -290,6 +303,7 @@ class NodeCentralWorker:
                     self.events_delay = 2.0
                 except Exception as exc:
                     self.logger.warning("central event sync failed: %s", type(exc).__name__)
+                    self._record_failure("events", exc)
                     self.next_events = now + self.events_delay * (1 + 0.2 * self.jitter())
                     self.events_delay = min(60, self.events_delay * 2)
         finally:

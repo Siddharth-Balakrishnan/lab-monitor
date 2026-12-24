@@ -196,6 +196,7 @@ def create_app(directory: Path, *, store: NodeStore | None = None,
                 metadata = {"schema_version": 1, "laboratory_id": repository.lab_id,
                             "device_id": device_id, "system_hostname": body["system_hostname"],
                             "display_name": body["display_name"], "operating_system": body["operating_system"],
+                            "onboarded_at": registration.get("onboarded_at"),
                             "enrollment_state": "active", "central_enrollment_state": "pending"}
                 state = repository.register_enrolled_device(
                     device_id, registration["device_credential"], metadata,
@@ -286,5 +287,10 @@ def create_app(directory: Path, *, store: NodeStore | None = None,
         if normalized not in repository.devices:
             raise HTTPException(404, "device not found")
         return repository.device_events(normalized)
+
+    from heartbeat_node.dashboard import create_dashboard_app
+    app.state.dashboard_app = create_dashboard_app(repository)
+    if repository.config.get("tls_cert_file") and repository.config.get("tls_key_file"):
+        app.mount("/dashboard", app.state.dashboard_app)
 
     return app

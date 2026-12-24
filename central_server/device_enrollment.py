@@ -210,6 +210,8 @@ class DeviceEnrollment:
                     "heartbeat_node_url": node_url, "tls_ca_pem": self.node_enrollment.ca_cert_path.read_text(encoding="ascii"),
                     "crl_pem": (self.node_enrollment.directory / "crl.pem").read_text(encoding="ascii"),
                     "existing_device": enrollment["existing_device"],
+                    "onboarded_at": (self.store.devices.get(lab_id, {}).get(device_id, {}).get("onboarded_at")
+                                     or enrollment["prepared_at"]),
                     "central_enrollment_state": "prepared"}
 
     def _prepared_response(self, code_id: str, row: dict[str, Any], enrollment: dict[str, Any], lab_id: str) -> dict[str, Any]:
@@ -223,6 +225,8 @@ class DeviceEnrollment:
                 "heartbeat_node_url": node_url, "tls_ca_pem": self.node_enrollment.ca_cert_path.read_text(encoding="ascii"),
                 "crl_pem": (self.node_enrollment.directory / "crl.pem").read_text(encoding="ascii"),
                 "existing_device": enrollment.get("existing_device", False),
+                "onboarded_at": (self.store.devices.get(lab_id, {}).get(enrollment["device_id"], {}).get("onboarded_at")
+                                 or enrollment["prepared_at"]),
                 "central_enrollment_state": enrollment.get("state", "prepared")}
 
     def commit(self, *, lab_id: str, node_id: str, device_id: str, request_id: str) -> dict[str, Any]:

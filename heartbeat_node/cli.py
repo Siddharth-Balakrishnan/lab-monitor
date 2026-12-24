@@ -76,7 +76,7 @@ def add_device(directory: Path, device_id: str, token_file: Path) -> None:
         os.close(fd)
     device_dir = directory / "devices" / device_id
     ensure_directory(device_dir)
-    atomic_json(device_dir / "device.json", {"schema_version": 1, "device_id": device_id, "laboratory_id": read_json(directory / "config.json")["laboratory_id"], "system_hostname": None, "display_name": None, "operating_system": None, "last_heartbeat_received_at": None})
+    atomic_json(device_dir / "device.json", {"schema_version": 1, "device_id": device_id, "laboratory_id": read_json(directory / "config.json")["laboratory_id"], "system_hostname": None, "display_name": None, "operating_system": None, "last_heartbeat_received_at": None, "onboarded_at": utc_now()})
     credentials["devices"][device_id] = token_hash(token)
     atomic_json(credential_path, credentials)
 
@@ -146,6 +146,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     serve = commands.add_parser("serve")
     serve.add_argument("--host", default="127.0.0.1")
     serve.add_argument("--port", type=int, default=8000)
+    serve.add_argument("--dashboard-port", type=int, default=8202)
+    commands.add_parser("set-dashboard-password", help="set the separate local dashboard password through a hidden prompt")
     args = parser.parse_args(argv)
     try:
         if args.command == "init":
@@ -186,6 +188,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 config["central_credential_file"] = "[REDACTED]"
             import json
             print(json.dumps(config, indent=2))
+        elif args.command == "set-dashboard-password":
+            from heartbeat_node.dashboard import set_dashboard_password
+            password = getpass.getpass("New local node dashboard password (12+ characters): ")
+            confirmation = getpass.getpass("Confirm local node dashboard password: ")
+            if password != confirmation:
+                raise ValueError("passwords do not match")
+            set_dashboard_password(args.data_dir, password)
+            print("Local node dashboard password saved; existing browser sessions will be revoked.")
         else:
             with AgentLock(args.data_dir / "node.lock"):
                 handler = RotatingFileHandler(args.data_dir / "logs" / "node.log", maxBytes=2_000_000, backupCount=3)
@@ -199,10 +209,30 @@ def main(argv: Sequence[str] | None = None) -> int:
                 key_file = config.get("tls_key_file")
                 if bool(cert_file) != bool(key_file):
                     raise ValueError("both TLS certificate and key must be configured")
-                uvicorn.run(create_app(args.data_dir,
-                                       certificate_restart=lambda: os.kill(os.getpid(), signal.SIGTERM)),
-                            host=args.host, port=args.port, workers=1,
-                            ssl_certfile=cert_file, ssl_keyfile=key_file)
+                if not 1 <= args.dashboard_port <= 65535 or args.dashboard_port == args.port:
+                    raise ValueError("dashboard loopback port must be distinct and valid")
+                app = create_app(args.data_dir,
+                                 certificate_restart=lambda: os.kill(os.getpid(), signal.SIGTERM))
+                dashboard_server = uvicorn.Server(uvicorn.Config(app.state.dashboard_app,
+                                           host="127.0.0.1", port=args.dashboard_port, workers=1,
+                                           log_config=None))
+                import threading
+                import time
+                dashboard_thread = threading.Thread(target=dashboard_server.run, name="node-loopback-dashboard", daemon=True)
+                dashboard_thread.start()
+                deadline = time.monotonic() + 5
+                while dashboard_thread.is_alive() and not dashboard_server.started and time.monotonic() < deadline:
+                    time.sleep(0.05)
+                if not dashboard_server.started:
+                    dashboard_server.should_exit = True
+                    dashboard_thread.join(timeout=3)
+                    raise RuntimeError("node dashboard loopback port is unavailable")
+                try:
+                    uvicorn.run(app, host=args.host, port=args.port, workers=1,
+                                ssl_certfile=cert_file, ssl_keyfile=key_file)
+                finally:
+                    dashboard_server.should_exit = True
+                    dashboard_thread.join(timeout=5)
     except (OSError, ValueError, RuntimeError) as exc:
         parser.error(str(exc))
     return 0

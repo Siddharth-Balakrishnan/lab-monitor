@@ -26,6 +26,27 @@ class ForwardingState:
     def mark_status_success(self) -> None:
         state = self.read()
         state["last_successful_status_at"] = utc_now()
+        if state.get("last_failure", {}).get("stage") == "status":
+            state.pop("last_failure", None)
+        atomic_json(self.path, state)
+
+    def mark_failure(self, stage: str, error_type: str) -> None:
+        """Persist only bounded error categories, never transport messages/secrets."""
+        if stage not in {"status", "events", "crl", "enrollment", "migration"}:
+            raise ValueError("invalid forwarding stage")
+        state = self.read()
+        state["last_failure"] = {"stage": stage, "error_type": error_type[:80], "at": utc_now()}
+        atomic_json(self.path, state)
+
+    def mark_success(self, stage: str) -> None:
+        if stage not in {"crl", "enrollment", "migration"}:
+            raise ValueError("invalid forwarding stage")
+        state = self.read()
+        if stage != "crl" and state.get("last_failure", {}).get("stage") != stage:
+            return
+        state[f"last_successful_{stage}_at"] = utc_now()
+        if state.get("last_failure", {}).get("stage") == stage:
+            state.pop("last_failure", None)
         atomic_json(self.path, state)
 
     def pending(self, events: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -39,4 +60,6 @@ class ForwardingState:
         state["acknowledged_event_ids"] = sorted(set(state["acknowledged_event_ids"]) | set(ids))
         if ids:
             state["last_successful_forward_at"] = utc_now()
+            if state.get("last_failure", {}).get("stage") == "events":
+                state.pop("last_failure", None)
         atomic_json(self.path, state)

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="en" data-theme="light" data-zone="{{ zone }}">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{% block title %}Heartbeat{% endblock %} · Lab Monitor</title><link rel="stylesheet" href="{{ base }}/assets/dashboard.css?v={{ asset_hash }}"><script defer src="{{ base }}/node-assets/node.js?v={{ asset_hash }}"></script></head>
+<body><a class="skip" href="#main">Skip to content</a><div class="shell">
+<aside class="sidebar" aria-label="Node navigation"><a class="brand" href="{{ base }}/"><span class="brand-mark">LM</span><span>LAB MONITOR<small>Local heartbeat node</small></span></a><nav>
+<a href="{{ base }}/" {% if path == base ~ '/' %}aria-current="page"{% endif %}>Overview</a>
+<a href="{{ base }}/computers" {% if path.startswith(base ~ '/computers') %}aria-current="page"{% endif %}>Computers</a>
+<a href="{{ base }}/events" {% if path.startswith(base ~ '/events') %}aria-current="page"{% endif %}>Event history</a>
+<a href="{{ base }}/diagnostics" {% if path.startswith(base ~ '/diagnostics') %}aria-current="page"{% endif %}>Diagnostics</a>
+</nav><div class="sidebar-foot">Timezone<br><strong>{{ zone }}</strong></div></aside>
+<div class="workspace"><header class="topbar"><div><span class="eyebrow">LABORATORY HEARTBEAT NODE · LOCAL DATA</span><h1>{% block heading %}Overview{% endblock %}</h1></div><div class="top-actions"><span id="connection-warning" class="connection-warning" role="status" hidden>Local dashboard connection lost · showing last known data</span><span class="refresh-label">Updated <time id="last-refresh">—</time></span><button id="refresh-button" type="button" class="quiet">Refresh</button><button id="theme-button" type="button" class="quiet" aria-label="Toggle theme">Theme</button><form method="post" action="{{ base }}/logout"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="quiet" type="submit">Log out</button></form></div></header>
+<main id="main">{% block content %}{% endblock %}</main><footer>Node-local records · Times shown in {{ zone }} · Original events stored in UTC</footer></div></div></body></html>

@@ -61,7 +61,7 @@ server {
 server {
     listen 127.0.0.1:8112;
     server_name lab.cai-server.site;
-    root /srv/apps/lab-monitor/distribution;
+    root /srv/apps/lab-monitor-public;
     autoindex off;
     add_header X-Content-Type-Options nosniff always;
     location = /install.sh { limit_except GET { deny all; } try_files /install.sh =404; default_type text/plain; }

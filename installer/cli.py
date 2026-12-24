@@ -30,6 +30,16 @@ def _read_code_file(raw_path: str | None) -> tuple[Path, str]:
     return path,value
 
 
+def _read_dashboard_password_file(raw_path: str | None) -> str:
+    if not raw_path:
+        raise ValueError('heartbeat installation requires LAB_MONITOR_DASHBOARD_PASSWORD_FILE')
+    path = Path(raw_path)
+    if path.is_symlink() or not path.is_file() or path.stat().st_mode & 0o077:
+        raise ValueError('dashboard password file must be a regular private file with mode 0600 or stricter')
+    from central_server.admin_credentials import validate_password
+    return validate_password(path.read_text(encoding='utf-8').rstrip('\n'))
+
+
 def _unattended_enrollment(bundle: Path, info: dict, mode: str, *, dry_run: bool) -> int:
     lab=os.environ.get('LAB_MONITOR_LAB_ID','')
     central=os.environ.get('LAB_MONITOR_CENTRAL_URL','')
@@ -38,6 +48,7 @@ def _unattended_enrollment(bundle: Path, info: dict, mode: str, *, dry_run: bool
     node_code_path=node_code=None
     if mode in {'heartbeat','both'}:
         node_code_path,node_code=_read_code_file(os.environ.get('LAB_MONITOR_HEARTBEAT_CODE_FILE'))
+        dashboard_password=_read_dashboard_password_file(os.environ.get('LAB_MONITOR_DASHBOARD_PASSWORD_FILE'))
         host=os.environ.get('LAB_MONITOR_HEARTBEAT_HOSTNAME') or socket.getfqdn()
         state_root=Path(os.environ.get('XDG_STATE_HOME',Path.home()/'.local/state'))/'lab-monitor'/'node-enrollment'
         state_root.mkdir(mode=0o700,parents=True,exist_ok=True); state_root.chmod(0o700)
@@ -47,6 +58,8 @@ def _unattended_enrollment(bundle: Path, info: dict, mode: str, *, dry_run: bool
         admin=stage/'pki'/'bootstrap-admin'
         provision(stage,lab,admin)
         enroll_node(stage,central_url=central,laboratory_id=lab,hostname=host,code=node_code)
+        from heartbeat_node.dashboard import set_dashboard_password
+        set_dashboard_password(stage, dashboard_password)
         admin.unlink(missing_ok=True)
         install_node(bundle,stage,version=info['version'],dry_run=dry_run)
         if not dry_run:
@@ -174,7 +187,15 @@ def workflow(bundle: Path, *, unattended: bool = False, dry_run: bool = False) -
                 admin_path=stage/'pki'/'bootstrap-admin'
                 provision(stage,lab,admin_path)
                 code=getpass.getpass('Single-use heartbeat enrollment code (hidden): ')
+                dashboard_password=getpass.getpass('Separate local heartbeat dashboard password (hidden, 12+ characters): ')
+                dashboard_confirmation=getpass.getpass('Confirm local heartbeat dashboard password: ')
+                if dashboard_password != dashboard_confirmation:
+                    raise ValueError('dashboard passwords do not match')
+                from central_server.admin_credentials import validate_password
+                validate_password(dashboard_password)
                 result=enroll_node(stage,central_url=central,laboratory_id=lab,hostname=hostname,code=code)
+                from heartbeat_node.dashboard import set_dashboard_password
+                set_dashboard_password(stage,dashboard_password)
                 admin_path.unlink(missing_ok=True)
                 out.print(f"Authenticated node enrollment succeeded for {result['laboratory_id']}.")
                 ui.installation_progress(out,lambda update: install_node(bundle,stage,version=info['version'],progress=update,dry_run=dry_run))

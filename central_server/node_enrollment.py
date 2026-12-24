@@ -378,7 +378,7 @@ class NodeEnrollment:
             atomic_json(self.codes_path, codes)
             self.codes = codes
             self._commit_prepared(row_id, row)
-            return {"laboratory_id": lab_id, "node_id": node_id, "node_credential": token,
+            return {"laboratory_id": lab_id, "laboratory_name": self.store.labs[lab_id]["name"], "node_id": node_id, "node_credential": token,
                     "certificate_pem": certificate, "ca_certificate_pem": self.ca_cert_path.read_text(),
                     "crl_pem": (self.directory / "crl.pem").read_text(),
                     "certificate_expires_at": expires, "certificate_serial": serial}
@@ -411,7 +411,7 @@ class NodeEnrollment:
         _, _, seed = self._load_ca()
         fingerprint = row["csr_fingerprint"]
         token = hmac.new(seed, ("node-credential\0" + row["code_id"] + "\0" + row["node_id"] + "\0" + row["request_id"] + "\0" + fingerprint).encode(), hashlib.sha256).hexdigest()
-        return {"laboratory_id": lab_id, "node_id": row["node_id"], "node_credential": token,
+        return {"laboratory_id": lab_id, "laboratory_name": self.store.labs[lab_id]["name"], "node_id": row["node_id"], "node_credential": token,
                 "certificate_pem": row["certificate_pem"], "ca_certificate_pem": self.ca_cert_path.read_text(),
                 "crl_pem": (self.directory / "crl.pem").read_text(),
                 "certificate_expires_at": row["certificate_expires_at"], "certificate_serial": row["certificate_serial"]}

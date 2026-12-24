@@ -7,7 +7,7 @@ services:
     build:
       context: ../..
       dockerfile: infrastructure/central.Dockerfile
-    image: lab-monitor-central:reviewed-version
+    image: lab-monitor-central:${LAB_MONITOR_VERSION:-reviewed-version}
     network_mode: host
     environment:
       FORWARDED_ALLOW_IPS: "127.0.0.1"

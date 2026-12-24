@@ -103,6 +103,8 @@ def enroll_node(data_dir: Path, *, central_url: str, laboratory_id: str,
     config.update(central_url=central_url.rstrip("/"), central_credential_file=str(central_credential),
                   tls_cert_file=str(version_dir / "node-chain.pem"), tls_key_file=str(version_dir / "node-key.pem"),
                   tls_ca_file=str(pki / "ca-cert.pem"), node_certificate_expires_at=payload["certificate_expires_at"])
+    if isinstance(payload.get("laboratory_name"), str) and payload["laboratory_name"].strip():
+        config["laboratory_name"] = payload["laboratory_name"].strip()
     atomic_json(config_path, config)
     (pki / "node.csr.pem").unlink(missing_ok=True)
     return {"laboratory_id": laboratory_id, "node_id": node_id,

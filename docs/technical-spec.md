@@ -49,3 +49,6 @@ Use HTTPS in production with administrator-provisioned per-agent credentials sco
 ## Explicit non-goals
 
 No user activity collection, utilization, daily uptime, Git transport, database, message broker, or central deletion of agent history. Heartbeat loss alone never emits a historical shutdown event.
+# Phase 7B.6A.1 node-local read model
+
+Each heartbeat process owns one local JSONL repository and its in-memory availability state. Its read-only dashboard shares that process and uses the same power-duration function as central. The node HTTPS API mounts a password-protected `/dashboard/` only with a configured TLS certificate; a second listener binds only `127.0.0.1` for certificate-outage diagnostics. Both access methods use a separate node-local Argon2id hash, opaque in-memory browser sessions and protected exports. Central administration, enrollment authorization and credential rotation remain central-only. Forwarding failures are recorded as stage/error class and time in atomic forwarding state, without serializing bearer tokens or full exception strings. The underlying agent→node→central event schema and durable acknowledgment contract are unchanged. See [node dashboard](heartbeat-dashboard.md) and [extended outage recovery](extended-outage-recovery.md).

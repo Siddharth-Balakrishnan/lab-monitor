@@ -43,6 +43,7 @@ class NodeStore:
             raise ValueError("invalid node credentials")
         self.devices: dict[str, dict[str, Any]] = {}
         self.events: dict[str, list[dict[str, Any]]] = {}
+        self.archived_events: dict[str, list[dict[str, Any]]] = {}
         self.event_ids: dict[str, dict[str, str]] = {}
         self.heartbeats: dict[str, dict[str, Any]] = {}
         self.ever_heartbeat: set[str] = set()
@@ -52,14 +53,17 @@ class NodeStore:
         return self.directory / "devices" / valid_id(device_id)
 
     def _load(self) -> None:
-        for device_id in self.credentials["devices"]:
+        stored_ids = {path.name for path in (self.directory / "devices").iterdir() if path.is_dir()} if (self.directory / "devices").exists() else set()
+        for device_id in sorted(set(self.credentials["devices"]) | stored_ids):
             valid_id(device_id)
             device_dir = self._device_dir(device_id)
             metadata = read_json(device_dir / "device.json", {"schema_version": 1, "device_id": device_id, "laboratory_id": self.lab_id, "system_hostname": None, "display_name": None, "operating_system": None, "last_heartbeat_received_at": None})
             if not isinstance(metadata, dict) or metadata.get("device_id") != device_id or metadata.get("laboratory_id") != self.lab_id:
                 raise ValueError("invalid device metadata")
-            self.devices[device_id] = metadata
-            if metadata.get("last_heartbeat_received_at"):
+            active = device_id in self.credentials["devices"]
+            if active:
+                self.devices[device_id] = metadata
+            if active and metadata.get("last_heartbeat_received_at"):
                 self.ever_heartbeat.add(device_id)
             records: list[dict[str, Any]] = []
             for path in sorted((device_dir / "events").glob("*.jsonl")):
@@ -68,8 +72,9 @@ class NodeStore:
                     if event["device_id"] != device_id or event["laboratory_id"] != self.lab_id:
                         raise ValueError("event storage identity mismatch")
                     records.append(event)
-            self.events[device_id] = records
-            self.event_ids[device_id] = {event["event_id"]: json.dumps(event, sort_keys=True) for event in records}
+            (self.events if active else self.archived_events)[device_id] = records
+            if active:
+                self.event_ids[device_id] = {event["event_id"]: json.dumps(event, sort_keys=True) for event in records}
             if records:
                 last = max(records, key=lambda event: (parse_utc(event["event_timestamp"]), event["event_id"]))
                 metadata.update(system_hostname=last["system_hostname"], display_name=last.get("display_name"), operating_system=last["operating_system"])
@@ -137,6 +142,10 @@ class NodeStore:
             device_dir = self._device_dir(device_id)
             prior = read_json(device_dir / "device.json", {})
             merged = {**prior, **metadata, "credential_state": state}
+            if prior.get("onboarded_at"):
+                merged["onboarded_at"] = prior["onboarded_at"]
+            elif not merged.get("onboarded_at"):
+                merged["onboarded_at"] = utc_now()
             atomic_json(device_dir / "device.json", merged)
             self.devices[device_id] = merged
             self.events.setdefault(device_id, [])
@@ -314,4 +323,5 @@ class NodeStore:
 
     def all_events(self) -> list[dict[str, Any]]:
         with self.lock:
-            return [event for device_id in sorted(self.events) for event in self.events[device_id]]
+            sources = {**self.archived_events, **self.events}
+            return [event for device_id in sorted(sources) for event in sources[device_id]]

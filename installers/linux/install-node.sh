@@ -41,6 +41,7 @@ if [[ -d "$DATA/pki" ]]; then
   chmod 0700 "$DATA/pki"
   find "$DATA/pki" -type f \( -name '*key*.pem' -o -name 'central-credential' -o -name 'enrollment-seed' \) -exec chmod 0600 {} +
 fi
+if [[ -f "$DATA/dashboard-auth.json" ]]; then chmod 0600 "$DATA/dashboard-auth.json"; fi
 TARGET="$APP/versions/$VERSION"
 if [[ ! -x "$TARGET/bin/python" ]]; then
   BUILD="$APP/.build-$VERSION-$$"
@@ -50,7 +51,7 @@ if [[ ! -x "$TARGET/bin/python" ]]; then
   "$BUILD/bin/python" -m pip install --no-index --find-links "$WHEELHOUSE" "lab-monitor[node]==$VERSION" >/dev/null
   chown -R root:root "$BUILD"
   echo 'STEP:Validating heartbeat runtime before activation'
-  runuser -u lab-monitor-node -- "$BUILD/bin/python" -c 'import cryptography,fastapi,httpx,uvicorn,heartbeat_node'
+  runuser -u lab-monitor-node -- "$BUILD/bin/python" -c 'import cryptography,fastapi,httpx,uvicorn,jinja2,argon2,heartbeat_node.dashboard'
   runuser -u lab-monitor-node -- "$BUILD/bin/python" -m heartbeat_node.cli --version
   mv "$BUILD" "$TARGET"
 fi
