@@ -1,6 +1,6 @@
 # Development roadmap and validation strategy
 
-The phases below are sequential delivery gates. Phases 0 through 6 portable implementation and Phase 7B.1–7B.5 development are integrated into `main`. Native validation and deployment remain separate gates. Phase 7B.6 and later work have not started. Every gate reports changed files, executed tests and results, limitations, approval decisions, and recommended next steps.
+The phases below are sequential delivery gates. Phases 0 through 6 portable implementation and Phase 7B.1–7B.5 development are integrated into `main`. Native validation and deployment remain separate gates. Phase 7B.6A is authorized for manual deployment preparation and isolated validation; it does not authorize CAI deployment, live infrastructure changes, production keys, or native installation. Every gate reports changed files, executed tests and results, limitations, approval decisions, and recommended next steps.
 
 ## Phase 0 — foundation (complete)
 
@@ -96,7 +96,11 @@ Validation at the Phase 7B.4 checkpoint was 186 tests; the integrated suite is 1
 
 Linux x86_64 development implementation is complete: signed Python-free POSIX bootstrap (OpenSSL 3 is the pre-runtime verifier), bundled Python 3.12 and offline wheels, trusted central discovery for agent enrollment, and separate systemd agent/node service installers. The private 0.6.8 development bundle and signatures were verified; it is not published. Windows and macOS artifacts remain unavailable and are not advertised. Native Linux installer lifecycle, certificate supervisor/CRL recovery, LAN behavior, and visual browser review remain outstanding. Integrated portable suite: 192 passed. No public release or CAI changes occurred.
 
-## Phase 7B.6 — CAI deployment preparation (not started; no live changes authorized)
+## Phase 7B.6A — manual deployment preparation and isolated installer validation (prepared; no live changes authorized)
+
+Central-only Compose and strict Nginx origin templates, production key/CA custody instructions, operator runbooks for laptop/CAI/Cloudflare/dashboard/virtusa-12/virtusa-13/remaining PCs, and isolated installer validation are prepared. The complete suite is 195 passed, with 26 existing third-party warnings. No native VM is presently configured on the development laptop, so portable/container checks do not close the native Ubuntu 24.04 install/service gate. See `docs/phase-7b6a-operator-runbook.md` and `docs/phase-7b6a-validation-matrix.md`. The operator alone performs all real installation and configuration after approval.
+
+## Phase 7B.6B — approved CAI and laboratory deployment (not started)
 
 Prepare an operator runbook for dedicated persistent volumes, least-exposure loopback Nginx/Compose bindings, and Cloudflare routes: ingest host for node forwarding and authenticated provisioning only; admin host for dashboard/admin APIs; distribution host for verified release material only. Include exact commands, dashboard fields, secret handling, health/backup checks, atomic rollout and rollback. Never serve secrets or repository internals. This work does not authorize changes to CAI, Cloudflare, DNS, firewall, host services, or existing pilot volumes.
 

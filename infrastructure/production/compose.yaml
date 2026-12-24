@@ -1,0 +1,23 @@
+# Operator template. Copy to /srv/apps/lab-monitor/compose.yaml only after review.
+# Nginx owns the existing 8110/8111/8112 tunnel origins; FastAPI is private.
+# Host networking lets Uvicorn trust forwarded HTTPS headers only from the
+# loopback Nginx peer. The command below MUST retain --host 127.0.0.1.
+services:
+  central:
+    build:
+      context: ../..
+      dockerfile: infrastructure/central.Dockerfile
+    image: lab-monitor-central:reviewed-version
+    network_mode: host
+    environment:
+      FORWARDED_ALLOW_IPS: "127.0.0.1"
+    command: ["lab-monitor-central", "--data-dir", "/data", "serve", "--host", "127.0.0.1", "--port", "8120"]
+    volumes:
+      - /srv/data/lab-monitor/central:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8120/health', timeout=2).read()"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
